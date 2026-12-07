@@ -1,0 +1,72 @@
+.app-error-boundary {
+  align-items: center;
+  background: var(--bg, #111318);
+  color: var(--fg, #e6e6e6);
+  display: flex;
+  font-family: var(--font-ui, system-ui, sans-serif);
+  height: 100vh;
+  justify-content: center;
+  padding: 24px;
+}
+
+.app-error-card {
+  background: var(--panel, #1b1e25);
+  border: 1px solid var(--border, #333844);
+  border-radius: 12px;
+  box-shadow: 0 16px 48px rgb(0 0 0 / 35%);
+  max-width: 780px;
+  padding: 24px;
+  width: 100%;
+}
+
+.app-error-card h1 {
+  font-size: 20px;
+  margin: 0 0 8px;
+}
+
+.app-error-card p {
+  color: var(--muted, #a0a6b2);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0 0 16px;
+}
+
+.app-error-card pre {
+  background: rgb(0 0 0 / 30%);
+  border: 1px solid var(--border, #333844);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 0 0 12px;
+  max-height: 220px;
+  overflow: auto;
+  padding: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.app-error-card .app-error-stack {
+  color: var(--muted, #a0a6b2);
+  max-height: 140px;
+}
+
+.app-error-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.app-error-actions button {
+  background: var(--accent, #3b82f6);
+  border: 0;
+  border-radius: 6px;
+  color: white;
+  cursor: pointer;
+  font: inherit;
+  padding: 8px 14px;
+}
+
+.app-error-actions button + button {
+  background: transparent;
+  border: 1px solid var(--border, #333844);
+  color: inherit;
+}

@@ -1,0 +1,65 @@
+.embed-panel .settings-field {
+  margin-top: 14px;
+}
+
+.embed-panel .settings-field label {
+  display: block;
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.embed-panel .settings-input-row .settings-btn {
+  flex: 0 0 auto;
+}
+
+.embed-options {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+.embed-options > div {
+  min-width: 180px;
+}
+
+.embed-options select.settings-input {
+  width: 100%;
+}
+
+.embed-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: rgba(127, 127, 127, 0.12);
+  font-size: 13px;
+}
+
+.embed-status.is-loaded {
+  background: rgba(46, 160, 67, 0.14);
+}
+
+.embed-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #9aa0a6;
+  flex: 0 0 auto;
+}
+
+.embed-status.is-loaded .embed-status-dot {
+  background: #3fb950;
+}
+
+.embed-status-detail {
+  margin-top: 6px;
+  margin-left: 16px;
+  opacity: 0.8;
+  font-size: 12px;
+}
+
+.embed-error {
+  color: #f85149;
+}

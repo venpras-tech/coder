@@ -1,0 +1,3 @@
+[2026-11-30 09:36:13.500] [INFO ] [BE] [log         ] file logging active
+[2026-11-30 09:36:13.507] [INFO ] [BE] [log         ] writing to C:\Users\durga\AppData\Roaming\dev.local.ai-editor\logs
+[1130/093613.929:ERROR:ui\gfx\win\window_impl.cc:172] Failed to unregister class Chrome_WidgetWin_0. Error = 1412

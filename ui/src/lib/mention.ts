@@ -1,0 +1,123 @@
+import { api } from "./ipc";
+
+/** Directories never worth listing in the `@` typeahead. */
+const SKIP_DIRS = new Set([
+  "node_modules",
+  ".git",
+  "target",
+  "dist",
+  "build",
+  ".next",
+  ".cache",
+  "__pycache__",
+  ".venv",
+  "venv",
+]);
+
+/** Static `@` commands that toggle context state rather than pin a file. */
+export const MENTION_COMMANDS: Array<{ token: string; label: string; hint: string }> = [
+  { token: "@codebase", label: "@codebase", hint: "Include a workspace layout section" },
+  { token: "@git", label: "@git", hint: "Include git status/diff/log" },
+  { token: "@terminal", label: "@terminal", hint: "Reference the terminal output" },
+  { token: "@web", label: "@web", hint: "Research on the web" },
+];
+
+/** Recursively walk the workspace into a flat list of workspace-relative files.
+ *  Bounded by `limit` and directory skips so it stays cheap for large repos. */
+export async function listWorkspaceFiles(
+  projectPath: string,
+  limit = 500,
+): Promise<string[]> {
+  if (!projectPath) return [];
+  const out: string[] = [];
+  const walk = async (relative: string): Promise<void> => {
+    if (out.length >= limit) return;
+    let nodes: Array<{ name: string; path: string; isDir: boolean }> = [];
+    try {
+      nodes = await api.listDirectory(projectPath, relative || null);
+    } catch {
+      return;
+    }
+    for (const n of nodes) {
+      if (out.length >= limit) return;
+      const childRel = relative ? `${relative}/${n.name}` : n.name;
+      if (n.isDir) {
+        if (SKIP_DIRS.has(n.name)) continue;
+        await walk(childRel);
+      } else {
+        out.push(childRel.replaceAll("\\", "/"));
+      }
+    }
+  };
+  await walk("");
+  return out;
+}
+
+/** Filter workspace files for a mention query (substring, case-insensitive),
+ *  ranking basename matches first and capping the result count. */
+export function filterMentionFiles(files: string[], query: string, max = 12): string[] {
+  const q = query.toLowerCase();
+  const scored: Array<{ path: string; score: number }> = [];
+  for (const f of files) {
+    const lower = f.toLowerCase();
+    const base = lower.slice(lower.lastIndexOf("/") + 1);
+    let score: number;
+    if (!q) score = 3;
+    else if (base.startsWith(q)) score = 0;
+    else if (base.includes(q)) score = 1;
+    else if (lower.includes(q)) score = 2;
+    else continue;
+    scored.push({ path: f, score });
+  }
+  scored.sort((a, b) => a.score - b.score || a.path.length - b.path.length || a.path.localeCompare(b.path));
+  return scored.slice(0, max).map((s) => s.path);
+}
+
+/**
+ * Split a `@path#start-end` mention into its path portion and line range.
+ * `#` is only a range marker when followed by digits, so paths containing a
+ * literal `#` keep working.
+ */
+export function splitMentionRange(query: string): {
+  pathQuery: string;
+  range: string;
+} {
+  const match = query.match(/^(.*?)#(\d+(?:-\d+)?)$/);
+  if (!match) return { pathQuery: query, range: "" };
+  return { pathQuery: match[1], range: `#${match[2]}` };
+}
+
+/** Resolve a selected file mention into an optional 1-based line range. */
+export function parseMentionTarget(value: string): {
+  path: string;
+  startLine?: number;
+  endLine?: number;
+} {
+  const raw = value.startsWith("@") ? value.slice(1) : value;
+  const match = raw.match(/^(.*?)#(\d+)(?:-(\d+))?$/);
+  if (!match) return { path: raw };
+  const startLine = Number(match[2]);
+  const endLine = match[3] ? Number(match[3]) : startLine;
+  return { path: match[1], startLine, endLine };
+}
+
+/** Inspect the draft before the caret. Returns the active `@` query (text after
+ *  the last `@` that is not preceded by a word char) and its start offset, or
+ *  null when the caret is not inside a mention token. */
+export function activeMention(
+  text: string,
+  caret: number,
+): { query: string; start: number } | null {
+  const before = text.slice(0, caret);
+  const at = before.lastIndexOf("@");
+  if (at < 0) return null;
+  // Must start a token: preceding char is whitespace or line start.
+  if (at > 0 && !/\s/.test(before[at - 1])) return null;
+  const query = before.slice(at + 1);
+  // Allow path-ish characters plus the `@file#10-12` line-range suffix; stop
+  // the token on any other punctuation.
+  if (/[^\w./@#-]/.test(query)) return null;
+  const { range } = splitMentionRange(query);
+  if (range && !/^#\d+(?:-\d+)?$/.test(range)) return null;
+  return { query, start: at };
+}

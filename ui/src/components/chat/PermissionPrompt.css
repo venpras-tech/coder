@@ -1,0 +1,168 @@
+/* Shared inline card used by permission requests, agent questions, and HITL
+ * gates. It is rendered inside the Virtuoso message-list footer so it scrolls
+ * with the transcript instead of covering the composer. */
+.chat-inline-prompt {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 52rem;
+  margin: 8px auto 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.4));
+  border-left: 3px solid #d29922;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg-sidebar, #161b22) 92%, #d29922 8%);
+  color: var(--text-primary, inherit);
+}
+
+.prompt-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.prompt-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(210, 153, 34, 0.18);
+  color: #d29922;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.perm-tool {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(210, 153, 34, 0.18);
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+}
+
+.perm-title {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.perm-summary {
+  margin: 0;
+  padding: 8px;
+  max-height: 180px;
+  overflow: auto;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.25);
+  font-family: var(--mono, monospace);
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.perm-question,
+.perm-review {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.perm-review {
+  font-style: italic;
+  opacity: 0.85;
+}
+
+.perm-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.perm-btn {
+  padding: 4px 10px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.4));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.perm-btn:hover:not(:disabled) {
+  border-color: currentColor;
+}
+
+.perm-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.perm-allow {
+  border-color: #2ea043;
+  color: #2ea043;
+}
+
+.perm-deny {
+  border-color: #e5534b;
+  color: #e5534b;
+}
+
+.perm-input {
+  flex: 1 1 200px;
+  min-width: 160px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.4));
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+}
+
+.chat-approval-title {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--text-primary, inherit);
+}
+
+.chat-approval-reason {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 1.55;
+  color: var(--text-secondary, inherit);
+  white-space: pre-wrap;
+}
+
+.chat-approval-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.chat-approval-action {
+  padding: 6px 12px;
+  border: 1px solid var(--border-color, rgba(128, 128, 128, 0.4));
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.chat-approval-action.approve {
+  background: #22c55e;
+  border-color: #22c55e;
+  color: #052e16;
+}
+
+.chat-approval-action.deny:hover {
+  background: var(--bg-hover, rgba(255, 255, 255, 0.06));
+}
+
+.chat-approval-note {
+  margin: 0;
+  font-size: 0.72rem;
+  color: var(--text-muted, inherit);
+  opacity: 0.85;
+}

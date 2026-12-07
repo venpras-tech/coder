@@ -1,0 +1,392 @@
+.git-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-sidebar);
+}
+
+.git-panel-tabs {
+  flex-shrink: 0;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.git-panel-tabs > button {
+  padding: 8px 8px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.git-panel-tabs > button:hover {
+  color: var(--text-primary);
+}
+
+.git-panel-tabs > button.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+}
+
+.git-panel-tabs .git-refresh {
+  margin-left: auto;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.git-count {
+  display: inline-block;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--bg-hover);
+  font-size: 0.68rem;
+}
+
+.git-panel-error {
+  flex-shrink: 0;
+  padding: 8px 10px;
+  color: #e99;
+  font-size: 0.72rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.git-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px 0;
+}
+
+.git-branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 8px;
+  font-size: 0.72rem;
+  color: var(--text-secondary);
+}
+
+.git-branch-name {
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-branch-stats {
+  margin-left: auto;
+  display: flex;
+  gap: 5px;
+}
+
+.git-add { color: #6ccb93; }
+.git-del { color: #e88d8d; }
+
+.git-file-row,
+.git-commit-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-file-row:hover,
+.git-commit-row:hover {
+  background: var(--bg-hover);
+}
+
+.git-file-status {
+  flex-shrink: 0;
+  width: 20px;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.66rem;
+  color: var(--accent);
+}
+
+.git-status-untracked { color: #6ccb93; }
+.git-status-deleted { color: #e88d8d; }
+.git-status-conflict { color: #e8c46c; }
+
+.git-file-name,
+.git-commit-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-file-stats {
+  display: flex;
+  gap: 5px;
+  font-size: 0.68rem;
+  flex-shrink: 0;
+}
+
+.git-file-staged {
+  font-size: 0.62rem;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+.git-commit-hash {
+  flex-shrink: 0;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.7rem;
+  color: var(--accent);
+}
+
+.git-commit-meta {
+  flex-shrink: 0;
+  max-width: 74px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}
+
+.git-panel-empty {
+  padding: 16px 12px;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+}
+
+/* Diff modal (shared by the Source Control panel and the chat changes card). */
+.git-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 3500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.git-modal {
+  width: min(980px, 96vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-color);
+  border-radius: 10px;
+  background: var(--bg-primary);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+  overflow: hidden;
+}
+
+.git-modal-head {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--border-color);
+  background: var(--bg-sidebar);
+}
+
+.git-modal-kicker {
+  display: block;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.git-modal-head h2 {
+  margin: 4px 0 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.git-modal-close {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1.4rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.git-modal-close:hover { color: var(--text-primary); }
+
+.git-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 12px;
+}
+
+.git-modal-note,
+.git-modal-error {
+  padding: 16px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.git-modal-error { color: #e99; }
+
+/* Chat-embedded file modification summary. */
+.chat-changes-card {
+  margin: 8px 12px 2px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: var(--bg-sidebar);
+  overflow: hidden;
+  font-size: 0.76rem;
+}
+
+.chat-changes-head-row {
+  display: flex;
+  align-items: stretch;
+}
+
+.chat-changes-head {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-changes-head:hover { background: var(--bg-hover); }
+
+.chat-changes-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 4px;
+  background: rgba(110, 200, 150, 0.16);
+  color: #6ccb93;
+  font-size: 0.62rem;
+  font-weight: 700;
+}
+
+.chat-changes-title { font-weight: 600; }
+.chat-changes-count { color: var(--text-secondary); }
+.chat-changes-stats { display: flex; gap: 5px; font-size: 0.68rem; }
+
+.chat-changes-branch {
+  margin-left: auto;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}
+
+.chat-changes-chevron {
+  color: var(--text-muted);
+  transition: transform 0.12s ease;
+}
+
+.chat-changes-chevron.open { transform: rotate(90deg); }
+
+.chat-changes-refresh {
+  flex-shrink: 0;
+  width: 34px;
+  border: none;
+  border-left: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.chat-changes-refresh:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.chat-changes-refresh:disabled { opacity: 0.4; cursor: default; }
+
+.chat-changes-body {
+  border-top: 1px solid var(--border-color);
+  padding: 4px 0;
+  max-height: 230px;
+  overflow: auto;
+}
+
+.chat-changes-file {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-changes-file:hover { background: var(--bg-hover); }
+
+.chat-changes-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  margin: 0 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.chat-changes-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: 0.72rem;
+}
+
+.chat-changes-pending {
+  flex-shrink: 0;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(232, 196, 108, 0.16);
+  color: #e8c46c;
+  font-size: 0.64rem;
+}
+
+.chat-changes-more,
+.chat-changes-hint {
+  padding: 6px 10px;
+  color: var(--text-muted);
+  font-size: 0.7rem;
+}

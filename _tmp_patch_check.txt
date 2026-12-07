@@ -1,0 +1,90 @@
+      const mentions = [
+        ...new Set(
+          Array.from(trimmed.matchAll(/(?:^|\s)@([\w-]+)/g), (m) => m[1]),
+        ),
+      ];
+      for (const name of mentions) {
+        if (knowledge?.skills.some((s) => s.name === name && !s.active)) {
+          api
+            .skillSetActive(name, true)
+            .then(setKnowledge)
+            .catch(() => {});
+        }
+      }
+      const userTs = Date.now();
+      // One turn UUID for both halves (user prompt + assistant answer), so the
+      // backend can dedupe replayed `sessionAppend` writes.
+      const turnId = newTurnId();
+      if (opts?.images?.length && useModelStore.getState().modelPath) {
+        setError(
+          "Images are attached, but the currently loaded local model does not support vision. " +
+            "Switch to a vision-capable remote provider to let the model inspect the image.",
+        );
+      }
+      dispatchTranscript({
+        type: "push",
+        message: {
+          role: "user",
+          content: trimmed,
+          ts: userTs,
+          turnId,
+          ...(opts?.images?.length ? { images: opts.images } : {}),
+        },
+      });
+      api
+        .contextPushTurn("user", trimmed)
+        .then(setUsage)
+        .catch(() => {});
+      api
+        .sessionAppend(workspaceRoot ?? "default", {
+          role: "user",
+          content: trimmed,
+          ts: userTs,
+          turnId,
+        }, activeChatId)
+        .catch(() => {});
+      try {
+        if (text.startsWith("/bg ")) {
+          // Background task: runs independently, does not block the chat.
+          const bgPrompt = text.slice(4).trim();
+          if (!bgPrompt) return;
+          const bgLabel = bgPrompt.slice(0, 48);
+          const sessionId = await api.agentRunBackground({
+            prompt: bgPrompt,
+            maxTokens: genParams.maxTokens,
+            temperature: genParams.temperature,
+            topP: genParams.topP,
+            repeatPenalty: genParams.repeatPenalty,
+            maxSteps: 6,
+            stopWords: ["</s>"],
+            planMode: false,
+            verify: verifyRef.current,
+            decompose: false,
+          });
+          sessionLabelRef.current.set(sessionId, bgLabel);
+          bgSessionIdsRef.current.add(sessionId);
+          setBackgroundTasks((prev) => [
+            ...prev,
+            { id: `bg-pending-${sessionId}`, sessionId, label: bgLabel, status: "running", startedAt: Date.now() },
+          ]);
+          dispatchTranscript({
+            type: "push",
+            message: { role: "assistant", content: `Background task started: ${bgLabel}` },
+          });
+          return;
+        }
+        let sid: number | undefined;
+        if (agentModeRef.current || opts?.planMode || opts?.decompose || opts?.handoff) {
+          sid = await runAgentTask(trimmed, opts);
+        } else {
+          sid = await api.streamInference({
+            prompt: trimmed,
+            maxTokens: genParams.maxTokens,
+            temperature: genParams.temperature,
+            topP: genParams.topP,
+            repeatPenalty: genParams.repeatPenalty,
+            stopWords: ["<|endoftext|>", "\n\n---", "User:"],
+            images: opts?.images,
+          });
+        }
+        if (sid != null) sessionTurnRef.current.set(sid, turnId);

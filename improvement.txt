@@ -1,0 +1,354 @@
+# Improvement list — latest agentic IDEs vs our application
+
+**Prepared:** 2026-11-26
+**Scope:** Recent official releases only (Claude Code 2.1.329–2.1.332, Cursor IDE 3.29–3.31 plus changelog 2026-10-13 → 2026-11-06, OpenCode v2.3.0 → v2.4.2, plus the 2026-11-26 sweep of Google Antigravity IDE, OpenAI Codex, LM Studio Bionic, Unsloth Studio and Microsoft AutoGen Studio). Every recommendation is compared against the shipping app in `ui/` + `src-tauri/` (legacy root `src/` is reference only).
+**Status legend:** `Already` = shipped, extend only · `Partial` = related primitive exists · `Missing` = no implementation found in current source.
+**Verification note:** statuses below were checked against `ui/` and `src-tauri/` source, not just the internal docs: `prompt.txt` / `enhancement.txt` still list several already-fixed items (debug subagent tool name, workspace cache invalidation, MCP `isError`, HF Hub token/sort/cancel, backend prompt parity, API SSE/cancel, `@Past Chats` wiring).
+
+## Sources (official)
+
+- Claude Code changelog: https://code.claude.com/docs/en/changelog (generated from https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md) — 2.1.332 (Nov 25), 2.1.331 (Nov 23), 2.1.330 (Nov 20), 2.1.329 (Nov 19, 2026).
+- Cursor changelog: https://cursor.com/changelog — Voice Chat (Nov 6), Build Live Apps (Nov 5), Agent SDK (Oct 20), Cloud Agent Canvases/Environments (Oct 16), Origin App Marketplace (Oct 13, 2026).
+- Cursor IDE release notes: https://cursor.com/docs/release-notes/ide — 3.31, 3.30, 3.29, 3.28, 3.27, 3.26, 3.25, 3.24, 3.23.
+- OpenCode changelog: https://opencode.ai/changelog — v2.4.2 (Nov 26), v2.4.1/v2.4.0 (Nov 23), v2.3.2/v2.3.1 (Nov 18), v2.3.0 (Nov 13), v2.2.4 (Oct 30, 2026).
+- Google Antigravity IDE docs: https://antigravity.google/product/antigravity-ide, https://antigravity.google/docs/agent, https://antigravity.google/docs/subagents, https://antigravity.google/docs/skills/, https://antigravity.google/docs/ide/browser, https://antigravity.google/docs/permissions/ (agent-first Manager, artifacts/tasks, reusable skills/rules, subagents/teamwork, browser actuation, sandbox permissions).
+- OpenAI Codex docs: https://developers.openai.com/codex/ide/features, https://developers.openai.com/codex/ide/cloud-tasks, https://developers.openai.com/codex/cloud/code-review.md, https://developers.openai.com/codex/working-with-agents.md (local IDE delegation, cloud tasks/review, repository guidance, reviewable handoffs).
+- LM Studio docs: https://lmstudio.ai/, https://lmstudio.ai/docs/bionic, https://lmstudio.ai/docs/bionic/agent/skills, https://lmstudio.ai/docs/app/mcp, https://lmstudio.ai/docs/developer/core/mcp (Bionic projects/sessions, work artifacts, skills, voice transcription, local/cloud/remote models, MCP, OpenAI-compatible API).
+- Unsloth docs: https://docs.unsloth.ai/new/studio/start, https://unsloth.ai/docs/new/studio/chat.md, https://unsloth.ai/docs/basics/api.md (local browser-based fine-tuning, data recipes, live monitoring, training history, GGUF/safetensors export, chat with tools, OpenAI-compatible API).
+- Microsoft AutoGen Studio docs: https://microsoft.github.io/autogen/stable/user-guide/autogenstudio-user-guide/index.html, https://microsoft.github.io/autogen/stable/user-guide/autogenstudio-user-guide/usage.html, https://microsoft.github.io/autogen/stable/user-guide/autogenstudio-user-guide/faq.html, https://microsoft.github.io/autogen/stable/user-guide/autogenstudio-user-guide/experimental.html (low-code Team Builder with drag-and-drop + JSON specs, teams/agents/tools/models/termination conditions, Playground with inner-monologue/message graph/metrics and pause/stop, component Gallery, Python export/TeamManager, OpenAI-compatible local model clients, experimental auth).
+- Internal baseline: `README.md`, `PROJECT_STATUS.md`, `ROADMAP.md`, `todos.txt`, `prompt.txt`, `enhancement.txt`, `docs/commands-and-events.md`.
+
+---
+
+## 0. What we already have (do not re-implement)
+
+Streaming local GGUF (llama.cpp) + OpenAI-compatible remote SSE; ReAct tool loop with 48+ tools; plan/todo/subagent/background-task orchestration with cancellation; HITL permission/question gates, per-category auto-approve matrix, policy + audit log; edit review + apply/reject + post-apply verify; checkpoints and `/rewind`-style restore UI; fork-at-message, retry, in-chat search, context meter; hooks (`.ai/hooks.json`: pre/post tool use, session start); skills/rules/nested `AGENTS.md` and auto-memory; workspace indexing + watcher; MCP catalog (stdio + HTTP) with probe, `call_mcp_tool`, native `mcp__server__tool` definitions with full schemas, and a per-tool allow-list UI; LSP manager with diagnostics list + gutter markers + "Fix diagnostics" + `lsp_format` + ghost-text autocomplete, and `read_lints` that merges real LSP diagnostics with heuristics; guarded `browse_web`/`web_search`/`web_extract` tools; HF Hub download manager; loopback API with `POST /v1/agent/tasks`, trace, SSE stream (`GET /v1/agent/sessions/{id}/stream`) and cancel (`POST /v1/agent/tasks/{id}/cancel`); multi-chat, tray, headless smoke mode, React 19/Monaco/Tauri 2 shell.
+
+The gaps below are the *new* competitive surface plus unfinished backlog items that competitors have now made table stakes.
+
+**Audit reconciliation (2026-11-26, updated after improvement batch):** queueing/steering, HITL permissions/audit, rewind/checkpoints/fork and the loopback agent API basics are confirmed shipped. Now also shipped: `RunBoard.tsx` in the chat surface, a live context meter from `contextStatus()`, a persisted automations scheduler, lazy MCP tool search/status/count, a unified 300s tool timeout with cancellation, and one shared semantic-search index with stale-index nudges. Remaining gaps include per-hunk edits, LSP hover/definition/rename/code-actions, MCP push-event/OAuth/reconnect completeness, OS keychain storage, and loopback API auth (scheme is still `none`).
+
+---
+
+## 1. Executive summary — highest-value improvements
+
+| # | Improvement | Why now (competitor) | Our status | Priority |
+|---|-------------|----------------------|-----------|----------|
+| 1 | MCP catalog polish: lazy tool search, failed-server reporting, composer tool count (native schemas + per-tool allow-list already shipped) | Claude 2.1.332 MCP skills/tool search; Cursor 3.30 tool search by description; OpenCode 2.4.0 newest-protocol-first | Partial | **P0** |
+| 2 | MCP protocol completeness: resources/prompts/notifications/OAuth/reconnect/concurrency/push events → automations | Claude 2.1.332 SSE reconnect; OpenCode 2.4.0 MCP Events | Missing | **P0** |
+| 3 | Automations/scheduling (one-shot, interval, cron, MCP-event trigger), unread results | OpenCode 2.4.0/2.4.2; Claude `/loop` 30-day; Cursor Agent SDK cron channels | Missing | **P0** |
+| 4 | Reliability hardening: compaction recovery, hook/MCP stdout flood limits, large-output truncation, dynamic shell classification | Claude 2.1.329–332 dozens of fixes; OpenCode 2.4.x | Partial | **P0** |
+| 5 | Agent API: job lifecycle events + cross-session interrupt (SSE stream + cancel already shipped) | OpenCode SDK job cancel/events; Cursor 1.5 SDK deltas; Claude SDK fixes | Partial | **P1** |
+| 6 | Editor/LSP + diff polish: per-hunk review, hover/definition/rename/code actions, inline squiggles, comment-on-selection (LSP-in-`read_lints`, format, ghost text already shipped) | Claude 2.1.331 quick fixes; Cursor 3.28 Cmd+K; OpenCode 2.4.0 code comments | Partial | **P1** |
+| 7 | Voice: two-way agent voice chat (separate from PTT dictation) | Cursor Nov 6; Claude dictation timeout/notice work | Partial | **P1** |
+| 8 | Built-in persistent browser / agent-driven pages + site-scoped permissions (guarded `browse_web` fetch already exists) | OpenCode 2.4.0; Cursor built-in browser fixes 3.24–3.28 | Missing | **P1** |
+| 9 | Session lifecycle: archive/inbox, unread/needs-attention, rename, unarchive-on-send, move subagents | OpenCode 2.4.0/2.4.2; Claude 2.1.332 notices | Partial | **P1** |
+| 10 | Secrets in OS keychain + loopback API auth + privacy mode | Cursor 3.31 encrypted tokens; Claude Keychain checks and gateway warning | Partial | **P0** |
+
+---
+
+## 2. Detailed improvement list
+
+### A. Agent core, context and tool execution
+
+**A1 — MCP catalog polish: lazy tool search, status reporting, composer count** · `P0` · status `Implemented`
+- Source: Claude 2.1.332 (MCP skills `server:skill` beta, better Code Mode tool search showing long descriptions whole); Claude 2.1.329 (tool-search mode must be told when a server's tools could not load); Cursor 3.30 (MCP tool search matches description words, reports starting/failed servers); OpenCode 2.4.0 (MCP servers probed newest protocol first).
+- Current: `src-tauri/src/agent/mcp.rs` + `commands/agent.rs` now do lazy discovery: `tool_search` matches names/descriptions, returns exact `inputSchema`, and caches only discovered tools as native `mcp__{server}__{tool}` schemas. Launches no longer pin the whole catalog. `mcp_status` reports persisted `{ ok, toolCount, error, checkedAt }` from `mcp-status.json`; Settings shows health chips and the composer shows a count of healthy enabled tools. `call_mcp_tool` still enforces `allowedTools`.
+- Do: keep catalog changes invalidating discovered schemas, bound stdio/HTTP framing, and propagate cancellation to failed calls. Future work: MCP push notifications (B1) and site-scoped marketplace skills (B4).
+- Acceptance: a 20-tool server costs few tokens until searched; unchecking a tool removes it from the next turn's native catalog; a broken server produces a visible error row instead of "no tools".
+
+**A2 — Code Mode style tool-efficient execution (script calls tools in one runtime)** · `P1` · status `Missing`
+- Source: Claude 2.1.331–332 (Code Mode on Bedrock/Agent Platform/Foundry, tool search, artifact/worktree safety, interrupt fixes); OpenCode 2.4.0–2.4.2 (`generate_image`/`generate_video` moved inside Code Mode to save ~700 tokens/request, structured results, `session.interrupt`, signal-aware plugins).
+- Current: our loop dispatches individual tool calls; no scripted multi-tool execution, no explicit job registry/cancel for tool scripts.
+- Do: add a bounded `execute_tools` sandbox (JS-like DSL or Rust-side script) with per-call IDs, explicit `cancel`, output file path for truncated results, and background-job lifecycle events. Move heavy media definitions behind tool search when added.
+- Acceptance: 50 tool calls in one turn use one model step; a cancelled script leaves no orphan shell/subagent; oversized output is delivered as an artifact path.
+
+**A3 — Background/shell job lifecycle parity** · `P1` · status `Partial`
+- Source: OpenCode 2.3.1 (timed-out shell moves to background, foreground `timeout: 0` = 120s), 2.3.0 (shells survive server handoffs, output kept when interrupted, zombie cleanup), 2.4.2 (timeout in an automation fails the call instead of backgrounding); Claude 2.1.332 (Esc stops shells/hooks, 10-min helper timeout).
+- Current: `background_task_output` + abort pills; line-oriented shell (not a raw PTY). `tools::dispatch` now applies a unified 300s ceiling to every tool (interactive/subagent tools exempt), cancellation reaches MCP calls, and `RunBoard.tsx` is wired into `AgentChatSurface` with live subagent/background cards. A full timeout → background policy and a single job registry for media jobs remain future work.
+- Do: unify shells, subagents, MCP calls, media jobs under one job table with `started/background/ended` events, cancel by ID, output tail, and configurable timeout policy; keep the run board as the live aggregated view. Clean up child processes on completion.
+- Acceptance: a long `npm test` survives the default timeout, keeps output, can be cancelled from the run board, and reports exit code in the transcript.
+
+**A4 — Subagent parity: background-by-default, nested reports, unread results, per-subagent permissions** · `P1` · status `Partial`
+- Source: OpenCode 2.3.0 (subagents return immediately and report when idle; parent waits for final report; nested work still running is stated explicitly), 2.4.2 (session move includes subagents, subagent tabs inherit parent's side tabs), 2.4.1 (unread `/btw` answers); Claude 2.1.330 (model fallback carries over to subagents/forks), 2.1.332 (unread subagent report changes Ctrl+C behavior).
+- Current: `task` tool + `agent://subagent-run` + depth guard; synchronous subagent runs. The old debug-profile allow-list bug is already fixed (`subagent.rs` uses `list_dir`). `RunBoard.tsx` is now wired into the shipping chat surface with live cards and abort for background runs. Remaining: async reports, unread badges, fallback inheritance, and cascade on move/archive.
+- Do: wire the run board, add async subagent reports ("still running" vs final), unread badges, parent-follow-up on finished child, fallback model inheritance, and make moving/archiving a session cascade to its children.
+- Acceptance: parent can keep editing while a child runs; a stopped child stays stopped; archived parent hides/moves children consistently.
+
+**A5 — Context/compaction resilience and honest budgets** · `P0` · status `Partial`
+- Source: Claude 2.1.332 (recovery after repeated compaction failures/"Prompt is too long", shorter summaries after 3 cut-offs, 413 request-size recovery, memory use on resume, @-mentioned file size hints, `@file#10-12` line ranges), 2.1.331 (large-selection warning and diagnosed "Prompt is too long"), 2.1.330 (compact freeze fix); OpenCode 2.4.1 (compaction `keep.tokens` respected), 2.3.1 (background compaction), v1.19.6 (oversized image history → placeholder, body-too-large → compact+retry).
+- Current: multi-stage trim/summarize pipeline with exact tokenizer counts when a sibling `tokenizer.json` is registered, falling back to chars/4. `ChatComposer.tsx` now renders `context_status()` as a live context meter, and `@file#10-12` mentions attach only the requested range via `contextSections.ts`. No explicit remember/recall memory tool, background summary, or 413/repeated-compaction recovery yet.
+- Do: expose compact/tokenizer controls, add memory retrieval tools, unify tokenizer budget with the context meter, write summaries in background, cap kept tail by tokens not chars, add `compact_failure_count` fallback, and stub oversized image history.
+- Acceptance: a 200k-token session with a big PDF completes a turn after compaction; context meter and backend budget agree; compaction never blocks the next prompt.
+
+**A6 — Esc/stop/held-message semantics** · `P1` · status `Partial`
+- Source: OpenCode 2.4.2 (Esc before any output restores the last prompt, images included); Claude 2.1.332 ("Always deliver" for held messages from other sessions, Code Mode message typed during a command starts a new turn after Esc, Esc stops Bash/computer use/LSP waits), 2.1.330 (`escapeStopsClaude` setting).
+- Current: Esc cancels generation; steer queue + message queue exist; no "restore unsent prompt", no held-message delivery policy, slow LSP/MCP waits can outlive Esc.
+- Do: on stop before first token/tool, return message + attachments to composer; define held-message delivery ("always deliver" / discard) for background sessions; make cancellation propagate into LSP/MCP/pty waits; add a setting to disable Esc-stop.
+- Acceptance: Esc twice never sends a half-written prompt; no tool result is delivered after the stop is acknowledged.
+
+**A7 — Parse/tool-argument tolerance and error visibility** · `P0` · status `Implemented`
+- Source: Cursor 3.31 (malformed tool arguments and empty MCP args repaired, truncated object arrays accepted); Claude 2.1.332 (raw "JSON Parse error" replaced with readable API errors); OpenCode 2.4.2 (malformed OpenAI custom tool calls), 2.3.1 (`glob`/`grep` report malformed pattern as parameter error).
+- Current: `parse_tool_calls_detailed` repairs string-aware JSON near-misses (including missing `]`/`}`) and returns bounded `ToolParseIssue` rows. Unrepairable calls surface as `agent://tool-parse-error` plus SSE `toolParseError`, appear as a visible AgentTimeline row, and are folded back into model context with bounded bounces. Native remote tool arguments get the same repair path.
+- Do: repair common JSON near-misses before rejecting, surface a structured parse-error row in the timeline and in model context, and name the offending parameter.
+- Acceptance: a tool call missing a trailing `]` still executes; a truly invalid call shows a visible error, not silence.
+
+**A8 — Unify semantic search and stale-index nudges** · `P1` · status `Implemented`
+- Source: Claude 2.1.332 (parallel Glob on Windows with 6+ CPUs, timeout reports partial matches, stable search behavior at limits); Cursor 3.27 (indexing reads legacy encodings as text); OpenCode 2.3.1 (`@` picker finds hidden files, malformed glob errors).
+- Current: `semantic_search_codebase` now calls `SearchIndex::semantic_search_filtered` — the same shared index as `index_semantic_search` — and the duplicate `ToolState::sem_index` / `tools::SemIndex` stack is removed. The watcher emits `index://stale` after a batch of 5+ changed paths; `useAgentStream` exposes `indexStale` and the composer offers **Rebuild**. `rag.rs` remains a separate RAG attachment index for explicit attachments.
+- Do: expose multi-root commands in the UI and support partial results on timeout; keep the stale nudge threshold and rebuild flow under regression tests.
+- Acceptance: search after switching roots only returns paths in the new root.
+
+### B. MCP, hooks, skills, plugins
+
+**B1 — MCP protocol/event completeness** · `P0` · status `Missing`
+- Source: OpenCode 2.4.0 (MCP Events beta with argument checks, heartbeats, auto-reconnect, oversized events skipped; newest-protocol-first probing), 2.4.2 (sign-in with URL query strings, SSE stream reconnect); Claude 2.1.332 (SSE MCP server recovery after stream cut, task IDs up to 1024 chars, long task handle fix); `enhancement.txt` P3.5 (frozen at `2024-11-05`).
+- Do: add `resources/list|read`, `prompts/list|get`, `notifications/tools/list_changed`, OAuth for HTTP MCP, automatic reconnect/backoff, per-server concurrency (no single mutex), query-string URL support, and a push-event → automation bridge.
+- Acceptance: an MCP server restarted by the user recovers without manual intervention; a pushed event can wake a scheduled prompt.
+
+**B2 — MCP shell/error safety** · `P0` · status `Implemented`
+- Source: Claude 2.1.332 (hook flood freeze, unbounded hook output truncated ~50k chars, MCP stdout flood freezes terminal, `/mcp reconnect all` accounting); OpenCode 2.4.0 (unanalyzable dynamic shell commands ask for permission instead of failing, shell deny rule wins).
+- Current: `extract_call_result` reads `isError` and surfaces tool `content`; stdio headers cap at 16 KiB and frames at 4 MiB, with bounded stderr draining and timeouts. Hook stdout/stderr are streamed into a 50k-char cap; every matching policy rule is collected so deny wins, and dynamic/unanalyzable shell commands default to `Ask`.
+- Do: cap hook/MCP stdout, classify unanalyzable dynamic shell commands as `ask`, and add tests for deny-rule precedence on those commands.
+- Acceptance: a failing MCP tool keeps showing the server's message; a hook printing forever cannot freeze the app; a dynamic shell command defaults to an approval prompt.
+
+**B3 — Hook surface expansion** · `P1` · status `Partial`
+- Source: Claude 2.1.332 `PreSkillShellCommand` (refuse inline shell run by a skill as it loads), 2.1.331 `PermissionDenied` retry semantics; Cursor 3.31 fixed imported Claude hooks and SessionStart hooks, 3.29 hook `parent_agent_name`/`generation_id`, 3.24 `tool_use_id` + `transcript_path`.
+- Current: `.ai/hooks.json` pre/post tool use + session start only.
+- Do: add `pre_skill_shell_command`, `permission_denied`, `subagent_start/stop`, `session_idle_background`, transcript path and correlation IDs; enforce output caps; show hook reason on permission prompts.
+- Acceptance: a skill with a dangerous inline command is refused by a hook before execution, and the refusal reason is visible.
+
+**B4 — Skills/plugins from MCP + marketplaces** · `P2` · status `Partial`
+- Source: Claude 2.1.332 (`server:skill` from MCP servers, plugin version rows in Manage plugins), 2.1.331 (`optionalDependencies`, marketplace auto-update), 2.1.330 (plugin marketplace notices, install JSON status); OpenCode 2.4.0 (version-range plugin auto-update with rollback), 2.4.1 (automation API for plugins), 2.4.2 (plugin calls honor `signal`).
+- Current: local skills/workflows, no MCP-served skills, no plugin marketplace.
+- Do: namespace MCP skills as `server:skill`, add a local plugin manifest with version ranges, auto-update with rollback on load failure, optional dependencies, and CancellationSignal in plugin APIs.
+- Acceptance: an updated broken plugin leaves the previous version running.
+
+### C. Permissions, privacy and security
+
+**C1 — Scoped and explainable approvals** · `P0` · status `Partial`
+- Source: OpenCode 2.4.2 ("always allow" for web fetch applies to that site only), 2.4.0 (deny-rule ordering fix, path case-insensitivity, shell static analysis); Claude 2.1.330 (more root/home destructive `rm` commands require approval, deny exact URL vs connector name), 2.1.329 (folder trust dialog names hook location); Cursor 3.23 (approval card explains why), 3.30 (File-Deletion Protection in Run Everything).
+- Current: per-category auto-approve matrix + YOLO + allow/session rules; recursive folder delete already requires strong approval (`policy.rs`). Remaining: no origin-scoped web allow, no broader destructive-command classifier for unquoted paths/unset variables, no explicit `reason` text on approval cards.
+- Do: add origin-scoped web approvals, extend the destructive-command classifier beyond recursive folder deletes, show trust provenance (where hooks/rules come from), and put a `reason` on every permission card.
+- Acceptance: allowing `https://docs.example.com` does not allow other domains; a root `rm` is refused in headless mode.
+
+**C2 — Secrets in OS keychain + loopback API auth + privacy mode** · `P0` · status `Implemented`
+- Source: Cursor 3.31 (sign-in tokens encrypted with Keychain/DPAPI/libsecret/KWallet), 3.23 (Privacy Mode blocks crash-uploads), Nov 6 (voice zero-retention under Privacy Mode); Claude 2.1.329 (Keychain write-check on macOS login renewal), 2.1.329 (gateway exposure warning).
+- Current: `secrets.rs` seals HF/provider/loopback tokens at rest with ring AES-256-GCM under an app-data master key (no new dependency/keychain crate); legacy plaintext files are migrated on read. The loopback API supports an optional constant-time bearer check, advertises the active scheme on its public card, and applies a persisted Privacy Mode gate that blocks hub/media/web/update extras. Settings → Security shows the backend, secret counts, auth state and Privacy Mode toggle.
+- Do: store HF/provider tokens in OS keychain with encrypted backend fallback, add an optional loopback bearer token (default-on when remote-exposed), add a Privacy Mode that disables telemetry/crash uploads and third-party media calls, and show encryption/auth status in Settings.
+- Acceptance: no plaintext secret in app data; loopback API rejects unauthenticated calls when a token is configured; toggling Privacy Mode visibly disables network extras.
+
+**C3 — Generated-app / local server threat model** · `P2` · status `Partial`
+- Source: Cursor Nov 5 (deterministic + agentic security checks before publish: secrets in files, exposed credentials, admin review/unpublish), 3.28 (untrusted workspace terminal relaunch refused), 3.25 (no external diff/textconv execution for untrusted repos); Claude 2.1.329 (gateway warning: never expose to public internet).
+- Current: loopback API server documented; no secret scanning on generated apps, no untrusted-workspace hardening.
+- Do: document loopback threat model, bind to loopback only, add a publish/check command that scans for secrets and blocks unsafe commands, and refuse terminal relaunch in untrusted workspaces.
+- Acceptance: a generated app with an embedded `sk-…` key fails the publish check with the file/line.
+
+### D. Desktop/IDE UX and observability
+
+**D1 — Session archive, inbox, unread and needs-attention** · `P1` · status `Partial`
+- Source: OpenCode 2.4.2 (search includes archived sessions, Inbox pins/archived section/needs-attention, `Cmd+Shift+S` unarchive, send-to-archived unarchives, subagent sessions inherit parent tabs), 2.4.1 (unread `/btw` answers), 2.4.0 (archive command, drafts group, open-in-background); Claude 2.1.332 (notice when resumed session's earlier messages were not loaded, session save-failure warning).
+- Current: HistoryPanel with fork/delete/resume; no archive/inbox/unread model.
+- Do: add `archived` flag, inbox grouping (working/drafts/archived/needs-attention), unread markers for side questions and background agents, rename command, open-in-background, and unarchive-on-send including API sends.
+- Acceptance: a finished background task that needs input appears under Needs attention and is searchable after archiving.
+
+**D2 — Taskbar/status + notifications on Windows** · `P2` · status `Missing`
+- Source: OpenCode 2.4.0 (Windows taskbar progress, count badge, flash on permission/question, jump list New Session/New Window, drag files from tree).
+- Current: tray + status bar exist; no OS taskbar progress/badge/flash.
+- Do: use Tauri taskbar/progress APIs on Windows; flash + notify when a permission or question is pending; add jump-list actions.
+- Acceptance: with the window minimized, a pending approval flashes the taskbar and the notification names the request.
+
+**D3 — Keymap engine, chords, focus and keyboard UX** · `P2` · status `Partial`
+- Source: OpenCode 2.4.0 (shared keymap engine for TUI/desktop, chords up to 4 keys with pending panel, consistent focus ring, wrap code blocks, side panel position, tab groups, keep side panel across sessions), 2.4.2 (question dock Enter advances/submits, `/rename`), 2.4.1 (focus ring/focus-trap fixes); Claude 2.1.332 (`pinPrompt`, `contextUsageThreshold`, model picker a11y).
+- Current: command palette + global shortcuts + focus traps + virtualized list + wrap in editor; no chords/tab groups/side-panel position setting.
+- Do: introduce a declarative keymap (single source for commands/shortcuts), chord support, settings for panel side, wrap long timeline code, and keyboard navigation for session groups.
+- Acceptance: `Mod+K Mod+C` works from any pane and shows the pending-chord hint.
+
+**D4 — Editor/LSP quick actions and inline diagnostics** · `P1` · status `Partial`
+- Source: Claude 2.1.331 ("Fix with Claude Code" quick fix, "Add to Chat" from Source Control, merge-conflict resolution action), 2.1.330 LSP tool fixes, Cursor 3.28 (`Cmd+K` adds selection to agent, merge conflict → agent chat), OpenCode 2.3.1 (code comments on selected code), 2.4.0 (browser/file/review comments with `Mod+Enter`).
+- Current: `read_lints` already merges `LspManager` diagnostics with marker/tree-sitter checks (`tools.rs::read_lints`); `lsp_format` command + UI action, ghost-text autocomplete (`autocomplete_generate` + Tab accept in `EditorPane.tsx`), gutter markers and "Fix diagnostics" are shipped. Backend `lsp/mod.rs` implements only diagnostics and formatting — no hover, definition, rename, code actions or `textDocument/completion`. No inline squiggles, Add-to-Chat, merge-conflict quick action, or comment-on-selection.
+- Do: render inline squiggles from `lsp_diagnostics`, extend `lsp/mod.rs` with hover/definition/rename/code actions (keep completion local via the existing ghost flow), add quick actions that prefill the composer with file + line range, and wire selected-code comments and merge conflicts to the agent.
+- Acceptance: hover/go-to-definition/rename work for an indexed file; a selected diagnostic or range + quick action opens the composer with the correct file/range; inline squiggles match the Problems panel.
+
+**D5 — Transcript ergonomics and long-session performance** · `P2` · status `Partial`
+- Source: Claude 2.1.332 (faster panel open/long session streaming/reading diagnostics, wrapping plain-text command output), 2.1.331 (large selection warning, faster long chats/forks/slow disks), 2.1.330 (faster file diffs); OpenCode 2.4.2 (smoother long-session scroll), 2.4.0 (collapse long messages, copy button on latest only, message search prev/next); Cursor 3.28 (wider chat 1200px), 3.25 (stable scroll, per-chat scroll position).
+- Current: Virtuoso + memo + grouped steps + in-chat search; forks/rewinds can grow memory (`prompt.txt` notes).
+- Do: cap memory after fork/rewind, virtualized long tool output, per-chat scroll retention, wider chat setting, and consistent "copy" affordance.
+- Acceptance: 10k-message chat opens in <2s and scrolling does not jump while a reply streams.
+
+**D6 — Live shell output in SDK/UI and tool-call deltas** · `P2` · status `Partial`
+- Source: Cursor SDK 1.5 (`shell-tool-call-delta`, `step-started`/`step-completed` with duration); OpenCode 2.4.2 (background indicator not flashing per shell), 2.4.0 (job.updated events).
+- Current: `agent://tool-output` line streaming exists; the loopback SSE feed now also carries `tool_delta`, `step_started`, `step_completed`, `job.updated` and `job.cancel`. Live stdout chunk deltas and UI rendering for these SDK events remain for a follow-up.
+- Do: emit structured `tool_delta`, `step_started`, `step_completed` events with IDs and duration, and expose them in the local API.
+- Acceptance: an external client can render live stdout and count model steps without parsing text.
+
+**D7 — Per-hunk edit review and alternatives** · `P1` · status `Implemented`
+- Source: Claude 2.1.331/332 (merge-conflict and diff review fixes), Cursor 3.29/3.31 (pending diffs must not touch files on workspace reopen), OpenCode 2.4.0 (review comments with `Mod+Enter`).
+- Current: unified diffs are split into content-addressed `EditHunk` rows with stable IDs persisted in the config dir. `agent_apply_edit_hunks` / `agent_reject_edit_hunks` decide one hunk without touching siblings, emit `agent://edit-hunk-decided`, and rejected hunks stay rejected after restart. `EditReviewPanel` and chat diffs expose per-hunk accept/reject controls; branch alternatives remain out of scope.
+- Do: split unified diffs into stable hunk IDs in `agent/edits.rs`, add hunk-level apply/reject commands and events, and let `EditReviewPanel`/`MessageList` show alternative patches per hunk.
+- Acceptance: one hunk of a three-hunk patch can be accepted while the others stay pending, and a rejected hunk is not reapplied on restart.
+
+### E. Voice, browser and media
+
+**E1 — Two-way voice chat with agents** · `P1` · status `Partial`
+- Source: Cursor Nov 6 (voice chat in Agents Window/IDE/web/iOS, start button next to dictation, talk while agent works, short spoken progress notes, many selectable voices, zero-retention with Privacy Mode), Claude 2.1.332 (longer tap-mode dictation timeouts and stop reasons), OpenCode 2.4.0 (voice models from models.dev, desktop voice/server compatibility).
+- Current: push-to-talk dictation only (`todos.txt` P3.3); no realtime two-way call, voice picker, or spoken progress.
+- Do: add a session-scoped voice loop: speech-to-text input, text-to-speech output of short progress notes, mute/hangup, voice selection, and privacy switch. Keep dictation separate.
+- Acceptance: user can ask "what changed?" while the coding agent runs and hear a short answer without stopping work.
+
+**E2 — Built-in persistent browser with agent control** · `P1` · status `Missing`
+- Source: OpenCode 2.4.0 (import sign-ins/history from Chrome/Edge/Firefox/Safari, Chromium extensions, persistent profile, tabs survive restart, agent reads/drives pages, comments with `Mod+Enter`, SSRF considerations), Cursor 3.24–3.28 (built-in browser PDFs, tabs, Okta permission, browser actions when minimized).
+- Current: `browse_web` (guarded, SSRF-blocked read-only fetch; screenshots explicitly unsupported), `web_search` and `web_extract` are first-class agent tools; `@Browser` context is prompt-only. There is no browser pane/WebView, persistent profile, sign-in/history/extension import, or agent page-driving/comment tools.
+- Do: add a WebView pane with persistent profile, origin-scoped approvals (see C1), import/sign-in, tab model, and agent page-read/drive tools; sandbox navigation to prevent SSRF into loopback services.
+- Acceptance: an agent can read an authenticated docs page and attach a code comment to the current session without opening an external browser.
+
+**E3 — Image/video generation as background jobs** · `P2` · status `Partial`
+- Source: OpenCode 2.4.0 (`generate_video`, background job survives restart, writes files into workspace, wakes agent with paths; `generate_image` rename), 2.4.2 (both tools inside Code Mode to save tokens), 2.3.2 (prompt caching fix for Responses routes); Claude 2.1.330 (`easel` built-in chart mod); Cursor 3.30 (Mermaid copy/save as image), 3.28 (tables paste as real tables).
+- Current: `media_generate_image` / `media_generate_video` commands and MediaStudio UI exist, but local image generation requires a separately configured media engine and video returns a `queued` placeholder; no agent-facing tools, job persistence/TTL, or chart tool.
+- Do: expose `generate_image`/`generate_video` to the agent behind tool search, finish real execution, persist jobs with TTL and workspace copy, emit job.updated, add a simple chart tool for MCP metrics results.
+- Acceptance: a render continues across app restart and lands in the workspace with a path handed back to the agent.
+
+**E4 — Interactive artifacts / live apps (local scope)** · `P2` · status `Missing`
+- Source: OpenCode v2.2.4 (`experimental.artifacts`: agents publish/update/serve HTML or static artifacts locally), Cursor Nov 5 (build live apps with DB/auth/hosting/security checks/share links), Oct 16 (canvases).
+- Do (local subset only): serve generated HTML/canvas artifacts from loopback with a share-link dialog and secret scan; treat hosted deploy/DB/auth provisioning as out of scope (see §4).
+- Acceptance: an agent publishes a local artifact, opens it in the built-in browser, and can update it without creating a duplicate.
+
+### F. API, SDK and automation
+
+**F1 — Agent API: job lifecycle events + cross-session interrupt** · `P1` · status `Implemented`
+- Source: OpenCode 2.4.0 (`session.interrupt` for another session, SDK `job.cancel` + `job.updated`), 2.4.2 (`signal` in plugin API, alarm hook for remote suspension); Cursor SDK 1.5 (streaming deltas, step updates, correct usage on mid-turn stop); Claude 2.1.332/331 (SDK mid-turn messages, resume/interrupt fixes).
+- Current: a bounded `JobRegistry` gives foreground/chat/background runs stable `job-{sessionId}` IDs and per-job tokens. `POST /v1/agent/tasks` returns `jobId`; `GET /v1/agent/jobs` lists jobs; `POST /v1/agent/jobs/{id}/cancel` and `POST /v1/agent/sessions/{id}/interrupt` perform targeted cancellation (legacy task cancel is an alias). SSE carries `job.updated`, `job.cancel`, `step_started`, `step_completed` and `tool_delta`. Cancellation reaches shells/subagents/MCP via per-job tokens and verify/LSP waits via cancel-aware wrappers.
+- Do: add a job registry with list/cancel + lifecycle events, an interrupt endpoint for another session, structured step/tool delta events over the existing SSE stream, and verify cancellation reaches shells/subagents/MCP/LSP waits.
+- Acceptance: an external client can list and cancel a running job, interrupt another session, and count timed model steps without parsing transcript text.
+
+**F2 — Automations/scheduler** · `P0` · status `Implemented`
+- Source: OpenCode 2.4.0 (prompts/scripts/shell on time, interval, cron or MCP event; `/automation`; shell action approved once; each run records exit code/output; `automations: false` opt-out), 2.4.2 (failed run recorded, next still fires; automations pause when session/directory gone), 2.4.1 (plugin automation API); Claude 2.1.330 (30-day `/loop`), Cursor Agent SDK cron channels.
+- Current: `src-tauri/src/automations.rs` + `commands/automations.rs` implement a persisted `automations.json` scheduler with `at` / `every` / 5-field `cron` / `event` triggers and prompt or shell actions. Shell actions require an approval checkbox; runs record status, output, exit code, timestamps, run count, and unread state; a missing workspace pauses the automation. Ten IPC commands, `automation://event`, Settings → Automations, `/automation`, and command-palette/Help entries are wired. Event triggers are fired either by built-in producers (`agent.done`, `agent.error`, `agent.step`, `agent.subtask`, tool/MCP completion names, `workspace.changed`) or by `automation_fire_event` for arbitrary/plugin-sourced events; automation results are excluded to prevent recursion.
+- Do: extend the built-in producer bridge with direct MCP server push notifications, richer Inbox grouping (D1), `automations: false` opt-out, and script actions beyond fixed shell commands.
+- Acceptance: an hourly test run survives a failed execution and an app restart; deleting its workspace pauses rather than crashes it.
+
+**F3 — Model/provider registry polish** · `P1` · status `Partial`
+- Source: OpenCode 2.4.2 (service-tier cost estimates incl. long-context pricing, responsive picker with huge catalogs, Go onboarding), 2.4.1 (config-only providers show models, model speeds as remembered tiers), 2.4.0 (per-provider timeout applies to image/video/speech/embedding/compaction, mTLS client certs, config reload only on relevant files); Claude 2.1.330–332 (model alias/fallback carry-over, retired-model step-downs, `sonnet` alias fixes); Cursor 3.30 (searchable model pickers everywhere, early-access section).
+- Current: multi-provider registry with `Planner/Editor/Autocomplete/Embed` roles + HF Router; provider config has no cost/alias fields, only generic `timeoutSecs` and HTTP timeouts, no per-request-class timeouts, no cost estimates/long-context pricing, no retired-model/fallback carry-over.
+- Do: add timeout to every provider request class, cost estimate with tier/long-context rates, searchable pickers in all surfaces, alias/fallback inheritance for subagents, and config hot-reload scoping.
+- Acceptance: a stalled image request times out like chat does; a blocked model falls back within its family and the UI shows which model ran.
+
+**F4 — Telemetry/tracing** · `P2` · status `Partial`
+- Source: Claude 2.1.332 (OpenTelemetry `assistant_response`, shortened `tool_input` unless response logging on, `service.name`), 2.1.331 (`gen_ai.usage.*` incl. prompt-cache tokens); OpenCode 2.4.0 (`session.interrupt`, job events).
+- Current: per-step tokens/duration ledger + run trace JSON; no OTLP export.
+- Do: optional OTLP exporter with redaction (no prompt bodies unless explicitly enabled), `gen_ai.*` spans, and cache-token accounting that matches the context meter.
+- Acceptance: a trace shows tool call IDs, cache read tokens, and interruption status without leaking prompt text by default.
+
+### G. Data hygiene / correctness quality bar (condensed from competitor fixes)
+
+These are not new features, but the current competitors explicitly fixed them; each should get a regression test in our app.
+
+- **G1** Rewind/restore must never delete files when a restore fails; fork/rewind must not share or overwrite plan files (Claude 2.1.331/332, Cursor 3.30). · `P0`
+- **G2** Pending diffs on startup must not rewrite or save files; workspace reopen must not touch unreviewed edits (Cursor 3.29/3.31). · `P0`
+- **G3** Permission denials must not drop queued messages; a denied rule must not leave tools visible; rejection should cancel only same-step requests (Claude 2.1.331, OpenCode 2.4.2/2.3.1). · `P0`
+- **G4** Interrupt must propagate to shell/pty/MCP/LSP/hook waits; stopped background agents stay stopped (Claude 2.1.332, Cursor 3.30, OpenCode 2.3.1). · `P0`
+- **G5** Non-UTF-8 / BOM / CRLF / emoji-safe reads, edits and logs; refuse to rewrite non-UTF-8 files instead of replacing bytes (OpenCode 2.4.0/2.3.1, Cursor 3.27/3.28, Claude 2.1.332). · `P1`
+- **G6** Robust startup: no freeze on slow disks/antivirus, corrupted transcripts, damaged session lines, huge WAL, or stalled config; readable JSON errors with a ref (Claude 2.1.332/331, OpenCode 2.4.0/2.3.1). · `P1`
+- **G7** MCP server table must show connection state/errors without hanging; reconnect must preserve server pages and session IDs; task IDs up to 1024 chars (Claude 2.1.330/332, Cursor 3.26/3.31). · `P1`
+- **G8** Hook/tool output caps, stdout flood protection, truncated-long-output paths, and no runaway loops/memory (Claude 2.1.329/330/332, OpenCode 2.3.0). · `P1`
+- **G9** Accidental double-click/held-Enter protection on destructive confirmations; stable focus after dialogs; screen-reader status for session state (Claude 2.1.332/331, OpenCode 2.4.0/2.4.1, Cursor 3.23). · `P2`
+- **G10** Cross-platform polish: Windows paths/`~\`/NTFS/First-Bash speed; macOS keychain + permissions; Linux clipboard hints (Claude 2.1.330–332, OpenCode 2.4.0/2.4.2). · `P2`
+
+---
+
+## 3. Suggested implementation order
+
+1. **P0 correctness/secrets**: A7 (parse repair/visibility) and C2 (encrypted secrets + loopback bearer auth + Privacy Mode) are now implemented; remaining work is a manual re-verify that the previously fixed P0.A–P0.E items still hold (subagent `list_dir`, workspace cache invalidation, MCP `isError`, Hub token/sort/cancel, prompt parity) plus G1–G4 and A5. Note `prompt.txt` / `enhancement.txt` snapshots are stale for several of these.
+2. **P0 platform capabilities**: B1/B2 (MCP protocol/events and hook/shell safety) and F1 (job events/interrupt) are implemented; F2 (automations) already shipped.
+3. **P1 intelligence/UX**: A3/A4/A6/A8, C1, D1/D4, E1/E2, F3 remain; D7 (per-hunk review) is implemented.
+4. **P2 polish/extension**: A2, B4, C3, D2/D3/D5/D6, E3/E4, F4, G5–G10.
+5. **P3/out-of-scope**: hosted cloud agents, deploy pipelines, mobile apps (see §4).
+
+---
+
+## 4. Explicitly out of scope for a local-first desktop app
+
+Track for parity awareness only; do not implement without a product decision:
+
+- Cursor Build Live Apps (cloud Postgres, SSO, hosting, share links), Cloud Agent Canvases/Environments API (300 repos), Origin App Marketplace, Agent SDK deploy/channels (GitHub/Slack/Jira webhooks) — all cloud services.
+- Cursor iOS app, Siri/Live Activities, Remote Control from mobile, Grok Voice as a hosted service.
+- Claude Code Enterprise Admin Console, self-hosted runner fleet, claude.ai connectors/gateways, Cyber Verification Program tiers, Bedrock/Foundry/Mantle model families, Desktop/VS Code extension internals.
+- OpenCode Go hosted onboarding/subscriptions, Workerd/Durable Object alarms, remote-server sharing features.
+- Local subset that *is* recommended: E4 interactive local artifacts, F2 local scheduler, E1 voice with a provider of the user's choice, and C3 secret scanning before sharing.
+
+---
+
+## 5. Acceptance checklist for this improvement batch
+
+- [x] Lazy MCP tool search + failed-server reporting ship; per-tool allow-list persists and is enforced for native names (schemas already shipped).
+- [x] Automations survive failed runs and restarts; results surface as unread/needs-attention.
+- [x] A tool call missing a trailing `]` is repaired and executes; truly invalid calls show structured parse errors in the timeline and model context.
+- [x] Hook output floods are capped/drained without freezing the app; dynamic shell commands default to approval and deny rules win.
+- [x] Local API exposes job events + cross-session interrupt; cancellation reaches shells, subagents, MCP and LSP waits (SSE + cancel already shipped).
+- [ ] `read_lints` agrees with the LSP Problems panel; inline squiggles, hover/definition/rename/code actions and comment-on-selection are wired (format/ghost text already shipped).
+- [x] Per-hunk accept/reject works and survives restart.
+- [ ] Voice chat is a two-way session distinct from dictation, with a privacy switch.
+- [ ] Browser pane has a persistent profile and origin-scoped web approvals; agent can comment on selected code.
+- [x] Secrets are encrypted at rest (OS keychain unavailable in this dependency set); no plaintext tokens in app data or localStorage; loopback API supports an optional token.
+- [ ] Rewind/fork/startup regressions (G1–G10) have tests and pass manual script `docs/manual-test-script.md`.
+- [ ] `npm test` (ui), `cargo test` + `cargo check` (src-tauri) green; `docs/commands-and-events.md` and checkbox lists updated for every new command/event.
+
+---
+
+## 6. Competitor change index (compact)
+
+| Product / version | Date | Headline changes captured above |
+|---|---|---|
+| Claude Code 2.1.332 | 2026-11-25 | MCP skills beta; `PreSkillShellCommand`; held-message "Always deliver"; OTLP `assistant_response`; session save/resume warnings; compaction/hook/MCP flood fixes; memory + VS Code perf |
+| Claude Code 2.1.331 | 2026-11-23 | Code Mode on more clouds; `claude doctor` API check; longer dictation timeouts; `optionalDependencies`; `gen_ai.usage`; VS Code Fix-with-Claude/merge conflicts; startup/memory improvements |
+| Claude Code 2.1.330 | 2026-11-20 | Enterprise sign-in; `easel` charts; 30-day `/loop`; safer root `rm`; model fallback carry-over; `/fork`, `/workflows`, `escapeStopsClaude`, `pinPrompt`, `contextUsageThreshold` |
+| Claude Code 2.1.329 | 2026-11-19 | Trust dialog hook provenance; `/tasks` includes scheduled tasks/goals/forks; Code Mode telemetry support; gateway exposure warning; hooks/permission/background task fixes |
+| Cursor changelog | 2026-11-06 | Two-way Voice Chat with Agents (Agents Window/IDE/web/iOS, Grok Voice, privacy zero-retention) |
+| Cursor changelog | 2026-11-05 | Build Live Apps (scaffold + DB + auth + hosting + security checks + share links) |
+| Cursor changelog | 2026-10-20 | Agent SDK (agents-as-code, channels, evals, deploy) |
+| Cursor changelog | 2026-10-16 | Cloud Agent canvases + Environments API, 300 repos, 5x faster loads |
+| Cursor changelog | 2026-10-13 | Origin App Marketplace (20+ integrations, public submissions) |
+| Cursor IDE 3.31 / 3.30 | 2026-11 | Malformed tool args repaired; pending diffs don't touch files; MCP admin limits/broken-config rows; encrypted tokens; voice toggle; MCP search by description; stateless handshake; immediate cancel |
+| Cursor SDK 1.5 | 2026-11 | `shell-tool-call-delta`, `step-started`/`step-completed` with duration, usage preserved when a run stops mid-turn |
+| OpenCode v2.4.2 | 2026-11-26 | GPT-6.2 prompt; Esc reclaims last message; site-scoped web allow; automations survive failure; archived-session inbox/search; Code Mode media tools; incremental updates; chords/sidebar; plugin `signal` |
+| OpenCode v2.4.1 | 2026-11-23 | macOS 12 fix; config-only providers; unread `/btw`; model speeds; plugin automation API; compaction `keep.tokens` fix; a11y/focus |
+| OpenCode v2.4.0 | 2026-11-23 | Built-in browser; automations + MCP Events; `generate_video`; Windows taskbar status; newest-protocol-first MCP; plugin auto-update; shell analysis; provider timeouts; `session.interrupt`; SDK job cancel/events |
+| OpenCode v2.3.2 / 2.3.1 | 2026-11-18 | Prompt caching fix; timed-out shells backgrounded; background compaction; plugin updates from Settings; comment on selected code |
+| OpenCode v2.3.0 / 2.2.4 | 2026-11-13 / 10-30 | Background subagents by default; quieter transcripts; jump-to-message; MCP events experiment; persistent desktop terminals; interactive artifacts |
+| Microsoft AutoGen Studio docs | 2026-11-26 | Low-code Team Builder with declarative teams/agents/tools/models/termination; Playground message graph/metrics and pause/stop; component Gallery; Python export/TeamManager; OpenAI-compatible local model clients; experimental auth. Local subset tracked as H9; H1/H2 implement the declarative half and the visual node graph is now in place. |
+
+---
+
+## 7. 2026-11-26 sweep — Antigravity IDE / Codex / LM Studio Bionic / Unsloth Studio / AutoGen Studio
+
+This sweep uses the products' own docs/pages above. It deliberately separates local-first gaps from cloud-only features; statuses are against `ui/` + `src-tauri/`, not internal docs.
+
+### 7.1 Head-to-head
+
+| Product | What is distinctive in the official docs | Vencoder position |
+|---|---|---|
+| Google Antigravity IDE | Agent Manager with parallel agents and artifacts/tasks; agents can read/actuate a local Chrome browser, inspect console/network errors and verify visual fixes; reusable skills/rules (`AGENTS.md`-style), subagents/teamwork, permissions/sandbox, remote control and SDK hooks. | Already: workspace rules/`AGENTS.md`, skills, subagents, policy/HITL, guarded web fetch, loopback API. Missing: Agent Manager surface, artifacts/tasks board, browser actuation, custom-worker authoring UI, remote control/hook SDK. |
+| OpenAI Codex | IDE extension keeps quick edits local and delegates longer tasks to cloud; code review of GitHub PR diffs with repository guidance (`AGENTS.md`); cloud environments and reviewable handoffs from the same editor workflow. | Already: local engine/remote providers, agent tasks, trace/SSE/cancel, checkpoints/diffs and repository rules. Out of scope: hosted cloud tasks/PR review/deploy. In scope: stronger local task board, review artifacts and explicit handoff/report model. |
+| LM Studio Bionic | Local-first agent for work and code; projects/sessions, documents edited with automatic saves, real-time voice transcription, skills, computer control, local/cloud/remote model choice, MCP, OpenAI-compatible API. | Already: local models, multi-chat, workspace editing with checkpoints, skills, MCP, OpenAI-compatible API, dictation. Missing: project-level artifact workspace, two-way voice, computer use, model-role picker parity for Bionic-style local/cloud/remote switching. |
+| Unsloth Studio | Local browser GUI for no-code fine-tuning: data recipes, hyperparameter config, live training monitoring, training history, export to GGUF/safetensors for llama.cpp/vLLM/Ollama/LM Studio, chat with self-healing tool calling/web search/code execution and an OpenAI-compatible endpoint. | Already: GGUF runtime, HF download/verify, chat/tools/MCP, local API. Missing: fine-tuning pipeline, dataset recipes, run history/monitoring, adapter/GGUF export, model arena. These are a separate product surface, not required for the coding-agent core. |
+| Microsoft AutoGen Studio | Low-code Team Builder: drag-and-drop/JSON declarative specs for teams, agents, model clients, tools and termination conditions; Playground with inner-monologue/message graph/metrics and pause/stop; reusable component Gallery; Python export/TeamManager; OpenAI-compatible local model clients. | Already: workflow/worker Markdown specs, a visual node graph compiled into those specs, `.ai/modes` tools/model overrides, native tools/MCP, trace/stop/pause and local API. Missing: component gallery, rich message graph/metrics and Python export. The local subset is H1/H2/H9: author workflows/workers in-app, wire a Start → Worker → Tool → Output graph, and reuse them on the existing agent backend. |
+
+### 7.2 New actionable gaps
+
+| ID | Gap | Priority | Status / action |
+|---|---|---|---|
+| H1 | **Create AI workflows in-product.** Workflow files and `/name` gating exist, but there is no UI to author/edit/delete them; workflow bodies are not injected into prompts by the backend. | **P0** | **Implemented:** `.ai/workflows` CRUD commands + manager UI, backend directive/allow-list pinning, change events. Verify live with `/name <goal>`. |
+| H2 | **Create AI workers (custom subagents) in-product.** `.ai/modes` exist and built-in `explore/implement/review/debug` profiles work, but custom modes cannot be selected as `task` workers and have no authoring UI. | **P0** | **Implemented:** `.ai/workers` CRUD commands + manager UI, registered globally for `task`/catalog, `maxSteps`/`allowedTools`/`model` frontmatter, worker picker in composer. |
+| H3 | Agent Manager / artifacts board (parallel agents, task cards, reviewable reports) beyond the current timeline + unwired `RunBoard.tsx`. | P1 | Extend A3/A4/D1: wire `RunBoard.tsx`, add persisted task/artifact summaries and a manager route. |
+| H4 | Browser actuation (read/drive page, console/network errors, screenshots) instead of guarded fetch-only web tools. | P1 | Extends E2; requires persistent WebView profile and origin-scoped approvals (C1). |
+| H5 | Two-way voice chat and Bionic-style project artifacts with autosave. | P1 | Extends E1; keep push-to-talk dictation separate. |
+| H6 | Fine-tuning Studio (data recipes, training runs/history, GGUF/safetensors export, model comparison). | P2 | New local surface; reuse HF token/download plumbing and expose exported GGUF to the model loader. |
+| H7 | Remote control / hook SDK parity (drive sessions from browser, signed hooks/plugins). | P2 | Extends F1/B4; local-only slice first, with loopback token from C2. |
+| H8 | Repository-aware code review artifact (structured findings, severity, path/line, PR-like handoff) for local diffs. | P1 | Extend the existing review subagent and edit-review panel; no hosted GitHub dependency required. |
+| H9 | AutoGen-style declarative team/agent builder: validate specs, reuse named workers in teams, and inspect run structure. | P1 | **Partial via H1/H2 + graph:** Markdown frontmatter is the declarative spec, workers are reusable by `task`/composer, and an n8n-style visual canvas compiles into the workflow directive with validation. Branches are compiled text paths, not separate runtime nodes; component gallery, rich message graph/metrics and Python export remain deferred. |
+
+### 7.3 Decisions from this sweep
+
+- Do **not** implement Codex cloud tasks/deploy, hosted PR review, Antigravity remote control as a public service, or Unsloth's hosted training backend. Track the local subset only.
+- H1/H2 reuse shipped `.ai/workflows` / `.ai/modes` primitives and directly answer the user request to create AI workflows and workers. H9's local subset uses the same declarative specs plus a visual node graph stored as a sidecar; richer gallery/metrics/export pieces remain deliberately out of scope.
+- Acceptance for this batch: a user can create, list, edit and delete a workflow and a worker from the app; a created workflow changes the next agent prompt and tool allow-list; a created worker can be named by `subagentType` and appears in the catalog; a graph workflow compiles to the Markdown directive and round-trips through a `.graph.json` sidecar; persistence is plain Markdown in the workspace; docs and UI tests are updated.

@@ -1,0 +1,251 @@
+# Mission: Super agentic desktop AI — remaining work + implementation spec
+
+**Last synced with codebase:** 2026-10-26 (ui/ + src-tauri/). Use this file as the **active agent/implementer prompt**. Module-level backlog: `full_enhance.txt`. Hub/MCP detail: `enhancement.txt`. Shipped history + P5 chat parity: `todos.txt`.
+
+## Repo
+- **UI:** `ui/` (React + Vite). **Backend:** `src-tauri/` (Rust + llama.cpp + agent loop).
+- **IPC:** `ui/src/lib/ipc.ts`. **Events/commands:** `docs/commands-and-events.md`, `docs/manual-test-script.md`.
+- **Legacy:** root `src/` — reference only; do not extend or ship.
+- **Rules:** No code comments unless asked. Liquibase N/A. Run `npm test` in `ui/`, `cargo test` + `cargo check` in `src-tauri/`. Update docs + checkbox lists when shipping features.
+
+**Strategic position:** Privacy-first local GGUF + multi-provider remote + loopback OpenAI-style API. Chat/agent UX should match Cursor / Claude Code / Windsurf depth (tools, subagents, MCP, verify, permissions, rewind).
+
+---
+
+## Shipped baseline (DO NOT re-implement — extend only)
+
+### Agent loop & chat (P0–P5 largely done per `todos.txt`)
+- Single engine subscription: `useAgentStream` + `AgentStreamProvider`; Virtuoso transcript, `turnId` keys, grouped step runs, run trace, rewind/undo, retry, in-chat Ctrl+F search.
+- Modes: Agent / Plan / Ask; Shift+Tab cycle; Ask uses read-only dispatch + optional `stream_inference` / chat-complete path (`preferChatComplete` in Settings).
+- Composer: steer queue (reorder/edit), background toggle, context meter, @ typeahead (`mention.ts`), attachments, voice PTT, slash commands, per-category auto-approve matrix on Security + policy IPC.
+- Edits: `EditReviewPanel`, conflict reload/overwrite, per-file apply from transcript (`DiffViewer`), `agent://edit-*` events, post-apply verify + `agent://verify-result`.
+- Subagents & bg: `agent://subagent-run`, `RunBoard`, `BgTaskOutputDrawer`, `background_task_output`, `task` tool profiles.
+- Hooks: `.ai/hooks.json` pre/post/session_start; `agent://hook` in timeline.
+- HTTP: `POST /v1/agent/tasks`, `GET /v1/agent/sessions/{id}/trace` (Settings curl panel).
+
+### Workspace & index
+- `AppContext` `projectPath` effect: `agentSetWorkspace` → `startFileWatcher` → `indexRebuild`; `IndexStatusChip` in shell; `index://progress`.
+- `/project` redirects to `/workspace`; `FileTreePanel` keyword + semantic search opens editor at line.
+- `@Codebase` in `ContextSelector` + `contextSections.ts` (status + optional search hits).
+
+### MCP & settings
+- MCP catalog (stdio + HTTP), **Test** → `mcpServerProbe`, save via `mcpSaveCatalog`.
+- Skills/workflows/modes; Security policy editor; local API server docs.
+
+### LSP & editor
+- `LspManager` (rust-analyzer, TS, pyright); `EditorPane` diagnostics poll, Explain/Fix diagnostics, `workspace://file-changed` reload.
+- **Not shipped:** inline ghost autocomplete (`autocomplete_generate` backend only), Monaco migration, `lsp_format`, LSP squiggles in gutter (list panel exists).
+
+### Models & media
+- Models page, Provider registry, Hugging Face Router remote, Model Hub page (see `enhancement.txt` for Hub gaps).
+- Agents page, Images/Video/LlamaCpp pages (media studio paths).
+
+### System prompt assembly (critical path)
+- **Frontend (primary):** `prepareAgentTurn` → `buildSystemPrompt` + `buildContext` → `contextSetSystemPrompt` (`ui/src/lib/agentPrepare.ts`, `agentPrompt.ts`).
+- **Backend fallback:** If system message is missing/short, `agent_run_task` replaces with `prompt::DEFAULT_AGENT_SYSTEM` (`src-tauri/src/agent/prompt.rs`) — **much shorter than UI prompt**; remote native-tools path uses provider `tools` API, local GGUF uses `<execute_tool>` markdown only (`engine.rs` / `registry.rs`).
+
+---
+
+## Competitive snapshot (2026 — honest)
+
+| Capability | Cursor / Claude / Windsurf | **This app** |
+|------------|---------------------------|--------------|
+| Agent chat + tools + HITL | Yes | **Strong** (timeline, rewind, run board) |
+| Apply edits + review | Hunk-level | **Strong** panel + transcript; per-hunk **backend** primitive still deferred |
+| Index on workspace open | Yes | **Done** via `AppContext` |
+| MCP | Integrated, tool search | Catalog + probe; **no native MCP tools in registry**; **no per-tool toggles**; errors mishandled (P0.7) |
+| Subagents | Deep nesting UI | **Timeline + RunBoard**; debug profile **bug** (`list_directory` vs `list_dir`) |
+| Tab completion | Cursor Tab | **Missing UI** |
+| `read_lints` in agent loop | Real LSP | **Heuristics + tree-sitter** only (`tools.rs`); editor LSP separate |
+| Semantic search | Embeddings / grep | **Three stacks** (index, `SemIndex` walk, `rag.rs`) — unify |
+| Hub / local models | LM Studio polish | **Functional**; `enhancement.txt` P0–P2 open |
+| Secrets | Cloud | Tokens **memory-only**; no OS keychain |
+| API automation | Cloud agents | Tasks + trace; **no SSE for agent events**, no cancel endpoint |
+| @Past Chats | Session memory | Chip in UI; **`pastChats` never passed into `buildContext`** |
+
+---
+
+## P0 — Correctness & agent reliability (do first)
+
+These block trustworthy “super agentic” behavior. Order matches `full_enhance.txt` §Suggested global implementation order.
+
+### P0.A Subagent debug profile tool name (**SUB.1**)
+- **Bug:** `subagent.rs` builtin debug mode allows `list_directory`; registry tool is `list_dir`.
+- **Fix:** Rename to `list_dir` in debug allowed-tools lists (~lines 344, 362).
+- **Acceptance:** `task` subagent `debug` can list directories without silent tool deny.
+
+### P0.B Workspace cache invalidation (**XC.3**, **TOOLS.3**)
+- **Bug:** `agent_set_workspace` clears LSP but **not** `ToolState.sem_index` (stale semantic search after root switch).
+- **Fix:** On workspace change in `agent_set_workspace` / watcher primary root change, clear `sem_index` and any repo-graph caches in `ToolState`.
+- **Acceptance:** Switch workspace → `semantic_search_codebase` never returns paths from previous root.
+
+### P0.C MCP tool errors (**enhancement.txt P0.7**, **MCP.X3**)
+- **Bug:** `mcp.rs` `extract_call_result` reads JSON-RPC `error` when `isError: true` instead of tool `content`.
+- **Fix:** Surface MCP tool error text to model + `agent://tool-event` / activity UI (**STREAM.1**).
+- **Acceptance:** Failed MCP call shows server message in timeline and model context.
+
+### P0.D Hugging Face Hub correctness (**enhancement.txt P0.1–P0.6**)
+- Token on search/download, honor sort control, auto-search on hub mount, shard progress UI, cancel all `.part` shards, disk queue for “download all”.
+- **Acceptance:** Gated model flow clear; split-GGUF download cancellable cleanly.
+
+### P0.E Backend/UI system prompt parity (**PROMPT.1**, agent intelligence)
+- **Problem:** Local runs can lose rich UI prompt if context not set; fallback `DEFAULT_AGENT_SYSTEM` omits tool catalog, MCP, subagent, and reliability rules in `agentPrompt.ts`.
+- **Options (pick one, document in Help):**
+  1. Expand `DEFAULT_AGENT_SYSTEM` to mirror essential sections of `AGENT_SYSTEM_PROMPT` (tool format + top tools + ask/act rules), or
+  2. Stop overwriting in `agent_run_task` when frontend already set prompt, or
+  3. Generate system prompt on backend from `registry.rs` schemas (single source of truth).
+- **Also:** Fix `workflows.rs` example tool names (`edit_file` → `write_file` / `apply_file_diff`) (**REG.2**).
+- **Acceptance:** Fresh task without UI still gets tool-capable instructions; workflow samples use real tool names.
+
+### P0.F Parse failures visible (**CORE.1**)
+- Surface invalid `<execute_tool>` JSON to UI (toast or timeline), not only orchestrator warn append.
+
+---
+
+## P1 — Agent intelligence (close the loop)
+
+### P1.1 Unify search (**XC.4**, **TOOLS.2**)
+- Route `semantic_search_codebase` through `SearchIndex` / `index_semantic_search`; retire duplicate `SemIndex` full-tree walk when index is warm.
+- Emit **index stale** nudge (**IDX.4**) after watcher bulk changes.
+
+### P1.2 Real lints for agent (**XC.5**, **TOOLS.1**)
+- `read_lints` tool: call `LspManager` diagnostics for path, merge with existing marker/tree-sitter heuristics.
+- **Acceptance:** Agent `read_lints` matches Problems panel for same file.
+
+### P1.3 MCP as first-class agent tools (**enhancement.txt P3.1–P3.2**, **REG.1**)
+- Promote enabled MCP tools into agent tool list (or lazy `tool_search` / `list_mcp_tools` + `call_mcp_tool` only) to save context.
+- After `add_mcp_server` / `remove_mcp_server`, reset MCP client cache (**MCP.X2**).
+- **Composer:** show enabled MCP servers + tool count (**XC.9**); optional per-tool enable in catalog (Windsurf-style) — persist in catalog JSON.
+
+### P1.4 Multi-root consistency (**TOOLS.5**, **POL.1**)
+- Align `primary_workspace` for search/git/shell with `agent_add_workspace` semantics; merge `.ai/policy.json` across roots or document “first root only”.
+
+### P1.5 Context pipeline gaps
+- Wire **@Past Chats:** HistoryPanel selection → `buildContext({ pastChats })` (**COMP.2**).
+- Optional backend dynamic system sections: git branch, open files, diag summary (**PROMPT.1**) if not duplicated in `contextSections.ts`.
+- Image paste → vision providers (**COMP.1**); `contextState.visual` types exist.
+
+### P1.6 Policy & shell safety (**POL.2–POL.4**)
+- Structured shell analysis vs substring red-zone; clarify YOLO vs per-category matrix in UI; fix `calculate` in Ask mode if product wants it read-only.
+
+---
+
+## P2 — IDE & editor polish
+
+### P2.1 Workspace UX (**XC.1–XC.2**, **WS.***)
+- Canonical `/workspace`; persist panel widths; multi-tab editor; inline diff gutter; zen mode optional.
+- Extract `useWorkspaceLifecycle` helper if logic spreads beyond `AppContext` (switcher already uses `setProjectPath` → effect — OK).
+- **ROUTE.1:** Default route `/workspace` when `projectPath` set (today `/` is chat).
+
+### P2.2 Editor intelligence (**ED.1–ED.4**)
+- Ghost-text autocomplete via `api.autocomplete`.
+- `lsp_format` command + editor action; gutter LSP markers.
+- Cap/virtualize huge files (**ED.6**).
+
+### P2.3 Terminal (**TERM.1–TERM.2**, **TERM-UI.***)
+- Real PTY (xterm.js + ConPTY); shared cwd/env with `execute_terminal_command`.
+
+### P2.4 Help & shortcuts (**XC.8**, **HELP.***)
+- Document Workspace, Security, Logs, Hub, RunBoard, rewind, Agents/media routes; align `GlobalShortcuts` with `Sidebar`.
+
+---
+
+## P3 — Models, API, extensibility
+
+### P3.1 Hub UX (**enhancement.txt P1–P2**, **MOD.***, **HUB-UI.***)
+- Recommended quant (`modelSuggest.ts`), load-after-download, filters, pagination, Router vs local labels.
+
+### P3.2 Local inference (**XC.6**, **ENG.***)
+- Document local `<execute_tool>` vs remote native tools; optional VLM/mmproj; pool sizing under subagent load; tokenizer alignment for Hub downloads (**HUB.X1**).
+
+### P3.3 API server (**XC.10**, **API.***)
+- `POST /v1/agent/tasks/{id}/cancel`, SSE/WebSocket for `agent://*`, document loopback threat model; chunked large prompts.
+
+### P3.4 Secrets (**XC.7**, **enhancement.txt P4.2**)
+- OS keychain or backend vault for `hf_` and provider API keys (never commit secrets).
+
+### P3.5 Neural semantic index (optional)
+- Wire `SemanticSearchBackend` / `embedder` feature (**IDX.1**, **RAG.3**) — interface exists; not production-critical until P0–P1 search unify.
+
+---
+
+## P4 — Tests & docs (keep green)
+
+### Rust
+- [ ] `mcp_server_probe` mock stdio (**TEST.1**)
+- [ ] Watcher + index integration (**TEST.2**)
+- [ ] LSP fake JSON-RPC (**TEST.3**)
+- [ ] Verify harness `.ai/verify.json` (**TEST.4** — code exists; add test)
+
+### Vitest
+- [ ] Workspace lifecycle mock IPC sequence (**TEST.5**)
+- Extend `agentPrompt.test.ts` when system prompt strategy changes
+
+### Documentation
+- [ ] `docs/commands-and-events.md` on every new IPC/event
+- [ ] `docs/manual-test-script.md`: MCP native tools, index stale, subagent debug list_dir, Hub token flow
+- [ ] Check off items in `full_enhance.txt` / `enhancement.txt` when shipped
+
+---
+
+## File map (primary touch points)
+
+| Area | Paths |
+|------|--------|
+| Orchestrator / events | `src-tauri/src/agent/orchestrator.rs`, `mod.rs`, `subagent.rs`, `background.rs` |
+| Tools / registry / MCP | `agent/tools.rs`, `registry.rs`, `mcp.rs`, `core.rs` |
+| Prompts | `agent/prompt.rs`, `ui/src/lib/agentPrompt.ts`, `agentPrepare.ts`, `contextSections.ts` |
+| Workspace IPC | `commands/editor.rs` (`agent_set_workspace`), `watcher.rs`, `commands/index.rs` |
+| Hub | `hub.rs`, `commands/model.rs`, `ui/.../ModelHubPage.tsx`, `downloads.ts` |
+| Verify / edits | `agent/verify.rs`, `edits.rs` |
+| LSP | `lsp/mod.rs`, `commands/lsp.rs`, `EditorPane.tsx` |
+| Stream UI | `hooks/useAgentStream.ts`, `AgentChatSurface.tsx`, `MessageList.tsx`, `ChatComposer.tsx` |
+| Settings / security | `SettingsPage.tsx`, `SecurityPage.tsx` |
+| API | `api_server.rs` |
+
+---
+
+## Strict implementation order
+
+1. **P0.A → P0.B → P0.C → P0.D** (bugs + Hub correctness)
+2. **P0.E → P0.F** (prompt + parse visibility)
+3. **P1.1 → P1.2 → P1.3** (search, lints, MCP)
+4. **P1.4 → P1.6** (multi-root, policy, context gaps)
+5. **P2** IDE/editor/terminal/help
+6. **P3** models/API/secrets/embeddings optional
+7. **P4** throughout
+
+Do not start P2 editor autocomplete until P0 acceptance passes.
+
+---
+
+## Acceptance checklist (super agentic MVP)
+
+- [ ] Subagent `debug` lists dirs via `list_dir` (not broken allow-list).
+- [ ] Workspace switch clears semantic cache; search hits only current root.
+- [ ] MCP failures show tool `content` error in UI and model trace.
+- [ ] Agent `read_lints` agrees with LSP for a Rust/TS sample file.
+- [ ] System prompt strategy documented; local fallback is tool-capable.
+- [ ] @Past Chats selection adds context when enabled.
+- [ ] Hub: gated download + shard cancel + sort behave correctly.
+- [ ] `npm test` (ui) and `cargo test` green; manual script updated.
+
+---
+
+## Out of scope
+
+- Cloud PR semantic index (unless via MCP).
+- Full Monaco migration (ghost-text on textarea or CM6 OK).
+- Billing, teams, hosted sync.
+- Deleting legacy `src/`.
+- Per-hunk inline diff **editing** before apply (needs backend primitive — `full_enhance.txt` deferred).
+- Installer/NSIS changes.
+
+---
+
+## Final deliverable (when a work batch completes)
+
+1. Short **changelog**: feature → competitor parity → files touched.
+2. Table: Feature → IPC command/event → UI location.
+3. Updated checkboxes in `todos.txt`, `full_enhance.txt`, and/or `enhancement.txt` as applicable.
+4. Note any prompt/schema drift between `registry.rs`, `agentPrompt.ts`, and `prompt.rs`.

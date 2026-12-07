@@ -1,0 +1,348 @@
+# Mission: Complete “super agentic” desktop AI (Tauri) — implementation spec
+
+You are implementing remaining work in repo root. **Ship target: `ui/` + `src-tauri/`.** Legacy root `src/` is reference only. Read `docs/commands-and-events.md` and `todos.txt` for intent; **do not rewrite** what already works.
+
+**Rules:** No code comments unless asked. Minimal diffs. Liquibase N/A. Run `npm test` in `ui/`, `cargo test` and `cargo check` in `src-tauri`. Update `todos.txt` checkboxes and `docs/manual-test-script.md` when done.
+
+---
+
+## Current baseline (DO NOT re-implement)
+
+Already present — extend only:
+- `AgentStreamProvider` / `useAgentStream` — single `subscribeEngineEvents` for agent; `AppContext` model-load events only.
+- `AgentChatSurface`, `EditReviewPanel`, edit events (`agent://edit-proposed|applied|failed`), checkpoints, `applyEdits` / `rejectEdits`.
+- `useComposerSend`, `usePlanExecution`, `useMessageQueue`; steer + background toggle in `ChatComposer`.
+- Context meter + trim toast; `agent://run-trace` in orchestrator + trace UI in `MessageList`.
+- `MessageList`: Virtuoso, `turnId` keys, live-tool dedupe vs parsed segments.
+- Ask/Agent/Plan modes via `buildAgentRequest` + `backendAgentMode("ask")` + read-only tool allow-list (`subagent.rs`).
+- Partial context split: `useShell`, `useChat`, `useModel`, `useAgentSettings`, `useContextPane` in `AppContext.tsx`.
+- Index: `commands/index.rs` + `index_rebuild` / `index_search`; watcher calls `SearchIndex::update_paths` in `watcher.rs`.
+- MCP catalog UI in `SettingsPage`; backend `mcp_server_probe` in `commands/misc.rs` + `ipc.mcpServerProbe` (UI not wired).
+- RAG: `agent_attach_file`, `contextSections` paths; skills/MCP/workflows in settings.
+- Security: `agentPolicySave` + editable policy in `SecurityPage`.
+- Terminal: `TerminalDrawer` on `WorkspacePage`; IPC `terminal_*`.
+- Docs: `docs/commands-and-events.md`, `docs/manual-test-script.md`.
+
+---
+
+## P0 — Workspace intelligence & reliability
+
+### P0.1 Workspace lifecycle (index + watcher)
+**Problem:** `startFileWatcher` + `indexRebuild` only run from `ProjectPage.tsx`; `setProjectPath` in `useShell` does not start watcher or rebuild.
+
+**Backend (`src-tauri`):**
+- [x] Add optional command `workspace_on_open(root: string)` OR ensure `agent_set_workspace` also triggers debounced `index_rebuild` for `root` when index workspace differs. *(Done in the UI lifecycle instead: `AppContext` runs `agentSetWorkspace` + `indexRebuild` on every `projectPath` change.)*
+- [x] Emit `index://progress` or reuse `workspace://file-changed` with `{ kind: "index", indexedFiles, totalChars }` after rebuild completes. *(emits `index://progress` `{ phase: start|done, status }`)*
+
+**Frontend (`ui/`):**
+- [x] In `setProjectPath` (or single `useWorkspaceLifecycle` hook used by Workspace/Project/FileEditor): on non-empty path → `api.agentSetWorkspace(path)`, `api.indexRebuild(path)`, `api.startFileWatcher(path)`; on clear → `api.stopFileWatcher` if exposed in ipc. *(done in `AppContext` projectPath effect; `stopFileWatcher` on clear)*
+- [x] Show index status chip in workspace header / composer: `indexStatus()` — file count, last built; “Rebuilding…” during rebuild. *(`IndexStatusChip` in `Layout` header)*
+- [x] On `workspace://file-changed`, refresh open file in `EditorPane` if path matches (may exist — verify and unify). *(added `workspace://file-changed` listener in `EditorPane`)*
+
+**Acceptance:** Open workspace on `/workspace` → within ~10s index populated; edit file on disk → search finds new content without manual rebuild.
+
+### P0.2 @Codebase in composer
+**Files:** `ContextSelector.tsx`, `contextSections.ts`, optional `ContextSearchPopover.tsx`.
+
+- [x] When `@Codebase` chip enabled, show mini status (indexed files / stale).
+- [x] Optional query box: `indexSearch(workspace, query)` → show top hits; click hit adds file segment to `contextState.code`.
+- [x] `buildContext`: when `codebase: true`, include last `index_status` summary + optional user query hits (cap per `contextSections` limits). *(workspace tree + guidance in `contextSections.ts`; hits become attached paths)*
+
+### P0.3 MCP probe in Settings
+**Files:** `SettingsPage.tsx`, `ipc.ts` (types for `McpProbeResult` if missing).
+
+- [x] Per server row: **Test** button → `api.mcpServerProbe(name)`; show tool count, latency, error string; cache last result in component state.
+- [x] Disable “enabled” toggle save if probe fails (warn only, don’t block). *(Test disabled when server is off; backend refuses disabled servers/tools)*
+
+### P0.4 Finish context provider split
+**Files:** `AppContext.tsx` — reduce monolithic provider re-renders.
+
+- [x] Move remaining chat-only state out of root provider if still bundled; ensure `AppProvider` value objects are `useMemo`’d per slice.
+- [x] No consumer should import a god `useApp()` if slices exist — grep and migrate stragglers.
+
+---
+
+## P1 — Code intelligence (Cursor “fix it” loop)
+
+### P1.1 LSP phase 1
+**Files:** `src-tauri/src/commands/lsp.rs` (real bridge), `src-tauri/src/lsp/mod.rs`, settings schema.
+
+- [x] Settings: map extension → server command (`rust-analyzer`, `typescript-language-server`, `pyright-langserver`) + args; project root = workspace.
+- [x] Spawn language server per workspace (or per language singleton); JSON-RPC over stdio; implement `textDocument/didOpen`, `didChange`, `didClose`, `publishDiagnostics`.
+- [x] `lsp_diagnostics(path)` returns real `LspDiagnostic[]`; verify pass reads per-file diagnostics from the shared `LspManager` (targeted `diagnostics_with`, covers the workspace-variant intent).
+- [ ] Optional: `lsp_format(path)` → `textDocument/formatting`.
+- [x] Kill servers on workspace change / app exit (`LspManager::shutdown_all` + `LspSession::Drop`; called from `agent_set_workspace` on root change and `RunEvent::Exit`).
+
+**Frontend:**
+- [x] `EditorPane`: poll or subscribe diagnostics on file open + debounced edit; gutter markers (line list); click marker → `contextSetSelection` + prefill composer “Explain/fix this diagnostic”.
+- [x] Button **Fix diagnostics** → switch to Agent mode, pin file, inject diag list into system section via `prepareAgentTurn` / extra `promptSections`.
+
+### P1.2 Post-apply verify harness
+**Files:** `src-tauri/src/agent/verify.rs` (new), delegated from orchestrator `run_background_verify`.
+
+- [x] Load `.ai/verify.json` from workspace: `{ "command": "npm test", "cwd": ".", "timeoutSecs": 120 }` or per-language defaults.
+- [x] Run via existing terminal/tool path; capture exit code + truncated output; emit `agent://verify-result`.
+- [x] If verify fails and budget allows, inject one self-heal nudge (reuse orchestrator verify caps).
+
+**Frontend:** toast + activity log entry; optional “Re-run verify” in edit review panel.
+
+### P1.3 Edit review UX
+**Files:** `EditReviewPanel.tsx`, `MessageList.tsx` edit segments.
+
+- [x] **Open in editor** per file row → `navigate(/workspace?path=)` or custom event `vencoder-open-editor` with line from `lineStart`.
+- [x] Conflict state: buttons **Reload from disk** (re-read `before` from disk into pending group) vs **Discard proposal**; call new IPC `agent_refresh_edit_group(groupId)` if needed.
+- [x] Apply selected only (checkboxes drive a chosen subset through `applyEditGroup`).
+
+### P1.4 Workspace search sidebar
+
+- [x] Search box in `FileTreePanel`: keyword (`indexSearch`) + semantic toggle (`indexSemanticSearch`); opens hits in-place in the editor pane at their line.
+- [x] Duplicate `/project` search retained for deep-link; workspace pane is the primary flow.
+
+---
+
+## P2 — Multi-agent observability & power UX
+
+### P2.1 Subagent runs
+**Backend (`subagent.rs`, `orchestrator.rs`, `agent/mod.rs` event types):**
+- [x] Emit `agent://subagent-run` payload: `{ parentSessionId, childSessionId?, profile, status: started|completed|error, summary, startedAt, durationMs, leasedWorkers }` at child start/end (`SubagentRunEvent`, emitted from `run_subagents` around `drive_subagent`).
+- [x] Enforce `MAX_SUBAGENT_DEPTH` (2, thread-local guard in `subagent.rs`); when engine pool has no free worker, return structured tool error ("All N spare engine worker(s) are busy...") - `leasedWorkers` count is surfaced in the `subagent-run` payload.
+
+**Frontend (`AgentTimeline.tsx`, `useAgentStream.ts`):**
+- [x] State `subagentRuns: SubagentRunState[]`; `Subagents` section in the timeline (profile badge, summary, duration, worker count), sorted by `startedAt`.
+- [x] Link "View log" - filters `activityLog` via `ActivityPanel` `filter`/`onClearFilter` (expands the panel and shows a clearable chip).
+### P2.2 Background task output
+**Backend:**
+- [x] Command `background_task_output(taskId, tailLines?)` → ring buffer of stdout/stderr per bg task (capture from orchestrator/background module).
+
+**Frontend:**
+- [x] Click bg pill in timeline → drawer with streamed output + abort.
+
+### P2.3 Attachments panel
+**Files:** new `AttachmentsPanel.tsx` in workspace or composer popover.
+
+- [x] `agentListAttachments`, `agentDetachFile`, `agentAttachFile` (file picker).
+- [x] Show path, bytes, chunkCount; detach clears backend index.
+
+### P2.4 Fork chat at message
+**Files:** `MessageList.tsx`, `HistoryPanel.tsx`, `sessionLog.ts`.
+
+- [x] Per-message action **Fork from here** → `sessionFork(project, chatId, forkTurnId: message.turnId, targetChatId: newChatId)`; switch `currentConversationId`.
+- [x] Load forked chat via existing `loadConversation`.
+
+### P2.5 Ask mode hardening
+**Backend:**
+- [x] In orchestrator, when `agent_mode == "ask"`, reject mutating tools at dispatch (belt + suspenders beyond registry) — `ask_mode_tool_verdict` gates against `policy::default_allow`.
+- [x] Optional: `chat_complete` command — done as an upgrade to `stream_inference` (single turn, zero tool loop, `active_pool` for remote providers); UI uses for Ask when setting `preferChatComplete: true`.
+
+**Frontend:**
+- [x] Settings toggle “Ask uses chat completion (faster, no tools)”.
+- [x] Hard block Agent mode send when `!isAgentCapableLocalModel(nParams)` && provider is Local (composer warns + send path refuses with an error).
+
+---
+
+## P3 — Pro surfaces (optional after P0–P2)
+
+### P3.1 Hooks (Claude PreToolUse parity)
+- [x] `.ai/hooks.json`: `pre_tool_use`, `post_tool_use`, `session_start` — JSON stdin/stdout; deny in `tools::dispatch` before policy (fail-open; exit 2 or `{"decision":"deny","reason":…}` denies).
+- [x] `session_start` stdout pinned into context as `hooks` role (rendered under "## Session hook output"); `agent://hook` event emitted on deny + session_start; UI shows hook activity in the timeline.
+
+### P3.2 HTTP automation
+- [x] `api_server.rs`: `POST /v1/agent/tasks` mirrors `agent_run_task`; curl examples in Settings.
+- [x] `GET /v1/agent/sessions/{id}/trace` — export run trace JSON (bounded per-session store in `ToolState`); documented in `docs/LLM_INTEGRATION.md`; Settings has a copy-curl panel + Test connection button.
+
+### P3.3 Voice & terminal UX
+- [x] Push-to-talk (hold the mic button), mic/transcription errors surfaced as activity errors, Esc/right-click cancels without transcribing.
+- [x] @mention terminal selection from `TerminalDrawer` into the composer (select output → **Mention** inserts an `@terminal` fenced block via `vencoder-insert-composer`).
+
+### P3.4 Cleanup
+- [x] `agent://skills-changed`: emitted from `skill_set_active`, `skill_install`, `skill_import_dialog`, `skill_install_sample`, `skill_uninstall`; `useAgentStream` re-dispatches `vencoder-skills-changed`, which refreshes the Settings → Skills list.
+
+### Deferred (carried from earlier draft list)
+- [ ] Semantic index pluggable backend (`SemanticSearchBackend` trait in `commands/index.rs`).
+- [ ] Inline autocomplete (EditorPane ghost text; `autocomplete_generate` backend exists).
+
+---
+
+## P4 — Quality, tests, docs
+
+### Tests
+**Vitest (`ui/`):**
+- [x] `useMessageQueue` steer behavior (mock `agentSteer`). *(`useMessageQueue.test.ts`: `reorderQueue`/`editQueueItem` pure helpers)*
+- [ ] Workspace lifecycle hook (mock ipc sequence).
+- [x] `buildAgentRequest` ask vs agent verify flags (extend `agentRequest.test.ts`). *(`agentRequest.test.ts` "never verifies in ask mode" already asserts both branches)*
+
+**Rust (`src-tauri/`):**
+- [ ] `mcp_server_probe` with mock stdio server.
+- [ ] `update_paths` incremental index (exists — add watcher integration test if feasible).
+- [ ] LSP bridge unit test with fake JSON-RPC diagnostics response.
+- [ ] Verify harness reads `.ai/verify.json`.
+
+### Performance
+- [x] Memoize `parseChatSegments` per `message.turnId` + content hash in `MessageList` Message component (`memo`). *(`Message` now `useMemo`s segments on `[role, content]`)*
+- [x] Ensure no second `subscribeEngineEvents` registers `onToken`. *(`useAgentStream` is the sole subscriber; verified single call site)*
+
+### Documentation deliverables
+- [x] Update `docs/commands-and-events.md` with all new commands/events. *(P5.1–P5.6: `autoApprove` on `agent_policy_save`, `exit_code` on `agent://tool-event`, DOM events `vencoder-send-prompt`/`-edit-request`/`-focus-composer`/`-undo-turn`)*
+- [x] Extend `docs/manual-test-script.md`: MCP probe, workspace auto-index, LSP fix loop, subagent timeline, fork-at-message, attachments. *(+ P5 §9a–§9f chat-parity steps; regression counts updated)*
+- [x] Mark completed items in `todos.txt`.
+
+---
+
+## P5 — Chat window parity with external agentic tools (2026)
+
+**Goal:** close the gap between the current chat surface and the 2026 norm set by Claude Code, Cursor 3, Cline, and Windsurf/Devin Desktop. Keep the existing data flow (`parseChatSegments`, `useAgentStream`, `AgentChatSurface`); no from-scratch rewrite. Backup of the window: `D:\ai\backups\chat-window_2026-10-19_173851`.
+
+### Already at parity (do not rebuild)
+- Streaming stage row (`AgentStageIndicator`: label, prompt tokens, step, elapsed).
+- Collapsible reasoning (`ReasoningAccordion`) and tool output (`ToolExecutionBadge`, status glyphs, stdout/stderr).
+- Segmented transcript (text / reasoning / tool / diff / gate) + **grouped step runs** — "Worked · N steps · N tools · N edits" collapsible row (cursor/cline pattern) — `MessageList.tsx` `StepGroup`/`Segments`.
+- Inline unified diff (`DiffViewer`: +/− counts, status chip, open-in-editor) and edit review (`EditReviewPanel`: per-file select, apply/reject subset, conflict reload/overwrite, re-run verify).
+- HITL gate modal, permission prompt, question prompt.
+- Plan / Subtasks / Subagents / Todos / Background timeline (`AgentTimeline`), execution graph.
+- Fork-at-message, per-step run trace table, plan-mode approval, Agent/Ask/Plan, verify toggle, YOLO, BG, steer, message queue, context meter + breakdown, slash commands, @context, attachments, voice PTT, virtualization + stick-to-bottom.
+
+### Comparison matrix
+| External tool | Notable chat feature | Our status |
+|---|---|---|
+| Claude Code | `/rewind` checkpoints (code / conversation / both), double-Esc, "summarize from here" | **Missing** (backend checkpoints exist, no UI) |
+| Claude Code | auto-mode classifier + permission-mode cycling (Shift+Tab) | Partial (YOLO boolean + policy page) |
+| Cursor 3 | inline per-hunk diff accept/reject, changed-files pill per turn | Partial (panel-level apply only) |
+| Cursor 3 / Windsurf | agent board / parallel-run Kanban | Partial (subagents/bg tasks, no board) |
+| Cline | Plan/Act toggle, checkpoints `/undo`, per-category auto-approve, focus chain | Partial (modes + timeline; no checkpoint UI / per-category matrix) |
+| All | inline `@file/@folder/@git/@terminal` typeahead in composer | Partial (popover + `@terminal` only) |
+| All | regenerate / retry / alternative branches | **Missing** |
+| All | in-conversation search | **Missing** |
+
+### P5.1 Checkpoints & rewind (Claude Code /rewind, Cline /undo) — highest value
+- [x] Surface existing checkpoint state per turn: **Rewind** action on every finished turn (hover action row) + portal menu; opens a scoped rewind dialog. *(`MessageList.tsx` `RewindMenu`; `lib/rewind.ts`)*
+- [x] Rewind menu: **Restore code + conversation**, **Restore conversation only**, **Restore code only** (turn-scoped via `checkpointList` + earliest-snapshot-per-file; code modes disabled when the turn captured no edits).
+- [x] Confirmation with changed-file count; activity-log entry on rewind; note that shell-command changes are not covered.
+- [x] **Summarize / compact from here** action (user-invoked context compaction at a point) reusing the trim path. *(`MessageList` `summarizeFrom`; "Summarize from here" action on the latest turn)*
+- [x] `/undo` slash command + double-Esc shortcut (parity with Claude/Cline keybindings); currently the action row only. *(`ChatComposer` `/undo`|`/rewind` → `vencoder-undo-turn`; `MessageList` restores code + truncates last exchange)*
+
+### P5.2 Per-turn change summary & diff ergonomics (Cursor/Cline)
+- [x] Compact **changed-files pill** on assistant turns: `+A −D across N files`; click expands the turn's diff set. *(`MessageList.tsx` `changes` memo + `.msg-changes-pill`/`.msg-changes` list)*
+- [x] Inline **per-file accept/reject** affordance on chat diff blocks (writes to the same `applyEditGroup`/`rejectEditGroup` path as the review panel). *(`DiffViewer.tsx` matches pending edits by path)*
+- [x] Per-tool-call metadata: **duration**, **exit code**, and a collapsible **args preview** in `ToolExecutionBadge`. *(`AgentToolEvent.exitCode` end-to-end; `chatParse` tool attrs; live footer badges)*
+- [x] **Retry / Regenerate** action on a failed or unwanted assistant turn (re-run last prompt without truncating history differently from fork). *(`MessageList` `retryFrom` → truncate + `vencoder-send-prompt`)*
+
+### P5.3 Approvals & modes (Cline / Claude Code)
+- [x] **Per-category auto-approve matrix** (read / edit / shell-safe / shell-all / MCP / browser) in composer + Settings, backed by policy — replaces the single YOLO boolean for fine control (keep YOLO as "all on" shortcut). *(backend `policy::category` + `PolicyConfig.auto_approve` enforced in `check`; UI matrix on `SecurityPage`; `agent_policy_save` takes `autoApprove`)*
+- [x] **"Don't ask again for this command"** on the HITL/permission prompt (append to policy allowlist). *(`PermissionPrompt` "Don't ask again" → `always_allow` persists an allow rule)*
+- [x] Permission-mode **cycling** (Agent→Plan→Ask, plus Auto) via Shift+Tab, with a visible mode badge in the composer. *(`ChatComposer` + `GlobalShortcuts` cycle agent→plan→ask; composer already shows the mode select badge)*
+
+### P5.4 Composer context & mentions
+- [x] Inline `@` **typeahead** in the textarea (files, folders, `@git`, `@problems`, `@terminal`, `@codebase`) writing to `contextPaths`; keep the existing popover as the browse mode. *(`lib/mention.ts` workspace walk + `activeMention`/`filterMentionFiles`; `ChatComposer` dropdown pins file paths via `addContextPath`)*
+- [x] **Auto-link** `path:line` references in assistant prose to `vencoder-open-editor` (diff/open already wired). *(`MessageList` `buildMarkdownComponents` linkifies `path:line` in paragraphs + inline code)*
+
+### P5.5 Transcript navigation & empty state
+- [x] **In-conversation search** (Ctrl+F within chat): filter/highlight turns, skip between hits. *(`MessageList` `.chat-search` bar; filters to matching turns, ↑/↓ + Enter step, Esc closes)*
+- [x] **Workspace-aware empty state**: suggestion cards derived from the open file / selection / git status ("Explain selection", "Run tests", "Add a test for <file>"); recent-task list; keep keybinding hints. *(`lib/emptyState.ts` `workspaceSuggestions`; `ChatPage` + `WorkspacePage`)*
+- [x] Live **task checklist** (focus chain) rendered from `todos` — sticky at top of the transcript while a run is active. *(`chat/TaskChecklist.tsx` rendered in `AgentChatSurface`)*
+
+### P5.6 Optional / larger
+- [x] **Multiplexed run board** (Kanban of subagent + background runs) — Cursor Agents Window / Windsurf Agent Command Center parity. *(`chat/RunBoard.tsx` 4-column view over `subagentRuns`/`bgTasks`; toggle from `AgentChatSurface`; read-only mirror, abort for bg tasks)*
+- [~] Per-hunk inline diff editing before apply. *Deferred: backend applies edits file-granular (`applyEdits(groupId, editIds?)`); no per-hunk apply primitive exists, so a true per-hunk control would be UI-only and misleading. Tracked as a backend follow-up.*
+- [x] Queued-message **reorder/edit**. *(`useMessageQueue.moveQueued`/`editQueued`; ↑/↓/✎ inline edit in the composer steer-queue)*
+
+### Acceptance (P5, when implemented)
+- [x] Rewind a turn restores code and/or conversation and logs the action.
+- [x] Changed-files pill count matches applied diffs; per-file accept works from the transcript.
+- [x] Auto-approve matrix gates by category; "don't ask again" persists.
+- [x] `@` typeahead inserts a path; `path:line` in prose opens the editor at that line.
+- [x] In-conversation search (Ctrl+F) filters and steps through matching turns.
+- [x] Run board shows live subagent + background runs grouped by stage.
+- [x] `npx tsc --noEmit`, `npx vitest run`, `npx vite build` stay green.
+
+---
+
+## File map (primary touch points)
+
+| Area | Paths |
+|------|--------|
+| Orchestrator / events | `src-tauri/src/agent/orchestrator.rs`, `mod.rs`, `subagent.rs`, `background.rs` |
+| Edits / verify | `src-tauri/src/agent/edits.rs`, new `verify.rs` |
+| Index / watcher | `src-tauri/src/commands/index.rs`, `watcher.rs`, `main.rs` command register |
+| LSP | `src-tauri/src/commands/lsp.rs`, new bridge module |
+| MCP probe | `src-tauri/src/commands/misc.rs` |
+| IPC | `ui/src/lib/ipc.ts` |
+| Stream / timeline | `ui/src/hooks/useAgentStream.ts`, `components/chat/AgentTimeline.tsx` |
+| Workspace | `ui/src/pages/WorkspacePage.tsx`, `components/editor/FileTreePanel.tsx`, `EditorPane.tsx` |
+| Composer / context | `ChatComposer.tsx`, `ContextSelector.tsx`, `lib/contextSections.ts`, `lib/agentPrepare.ts` |
+| Settings | `SettingsPage.tsx` |
+| Context slices | `ui/src/context/AppContext.tsx` |
+
+---
+
+## Implementation order (strict)
+
+1. P0.1 → P0.2 → P0.3 → P0.4  
+2. P1.1 → P1.2 → P1.3 → P1.4  
+3. P2.1 → P2.2 → P2.3 → P2.4 → P2.5  
+4. P3 only if P0–P2 acceptance passes  
+5. P4 throughout; final pass all tests + manual script
+
+---
+
+## Acceptance checklist (all must pass)
+
+- [x] Workspace open on `/workspace` auto-indexes + watches; search finds edits without visiting `/project`.
+- [x] MCP Test shows tools or clear error in Settings.
+- [ ] Real diagnostics in editor; Fix diagnostics triggers agent; apply clears diags (where LSP supports).
+- [ ] Subagent `explore` task shows nested timeline card with summary.
+- [ ] Background task output visible; abort works.
+- [ ] Attachments panel lists/detach; context includes attached files.
+- [ ] Fork from message N creates new chat with correct history tail.
+- [ ] Ask cannot write files (tool deny); optional chat_complete path works.
+- [ ] `npm test` (ui) and `cargo test` green; manual script sections 0–N updated and pass.
+
+## Out of scope
+
+- Monaco migration (CodeMirror 6 acceptable for autocomplete only).
+- Cloud auth, billing, team sync.
+- Deleting legacy `src/`.
+- Installer/NSIS changes.
+- Neural embeddings production pipeline (stub/interface only in P3.1).
+
+When finished, output a short **changelog** (commands/events added) and list any deferred P3 items.
+
+---
+
+# Open work backlog (synced 2026-10-26 — from `prompt.txt` / `full_enhance.txt`)
+
+Strict order: P0.A → P0.D, then P0.E → P0.F, then P1. Do not start P2 editor work until P0 acceptance passes.
+
+## P0 — correctness & reliability
+- [x] **P0.A / SUB.1** — subagent `debug` + `edit` builtin modes use `list_dir` (was `list_directory`).
+- [x] **P0.B / XC.3 / TOOLS.3** — `ToolState::invalidate_search_caches` clears `sem_index` + `repo_graph`; called by `agent_set_workspace` / `agent_add_workspace` / `agent_remove_workspace`.
+- [x] **P0.C / MCP.X3 / STREAM.1** — `extract_call_result` prefers tool `content` on `isError`; `agent://tool-parse-error` emitted + surfaced in UI; MCP cache cleared after add/remove; `add_mcp_server` supports HTTP `url`; `call_mcp_tool` timeout default 120s.
+- [x] **P0.E / REG.2** — backend `DEFAULT_AGENT_SYSTEM` expanded to tool-capable parity; `workflows.rs` examples use real tools; registry schema docs aligned with camelCase/wire format.
+- [x] **P0.F / CORE.1** — parse warnings emit `agent://tool-parse-error` and show in activity.
+- [x] **P1.1 / XC.4 / TOOLS.2** — `semantic_search_codebase` reuses shared `SearchIndex` when possible; `ToolState` wired to `SearchIndex`.
+- [x] **P1.2 / XC.5 / TOOLS.1** — `read_lints` merges `LspManager` diagnostics via `diagnostics_path()`.
+- [x] **P1.5 / COMP.2** — `@Past Chats` wired through `AppContext`/`HistoryPanel` → `buildContext({ pastChats })` with selected chat transcripts.
+- [x] **P2.4 / XC.8 / HELP.2** — `GlobalShortcuts` Ctrl+1–9 map aligned with `Sidebar`; `HelpPage` updated.
+## P1 — agent intelligence
+- [ ] **P1.1 / XC.4 / TOOLS.2** — route `semantic_search_codebase` through shared `SearchIndex`; retire duplicate `SemIndex` walk when warm.
+- [x] **P1.1 / IDX.4** — emit index-stale nudge after watcher bulk changes.
+- [ ] **P1.2 / XC.5 / TOOLS.1** — `read_lints` merges `LspManager` diagnostics with marker/tree-sitter heuristics.
+- [x] **P1.3 / REG.1 / XC.9** — MCP tools first-class in agent tool list + composer MCP chip (server + tool count).
+- [x] **P1.4 / TOOLS.5 / POL.1** — multi-root search/git/shell consistency; policy merge or documented first-root.
+- [ ] **P1.5 / COMP.2** — wire `@Past Chats` selection → `buildContext({ pastChats })`.
+- [x] **P1.6 / POL.2–POL.4** — structured shell analysis, YOLO vs matrix UX, `calculate` in Ask mode.
+
+## P2 — IDE / editor / help
+- [x] **P2.1 / XC.2 / ROUTE.1** — workspace lifecycle helper; default route `/workspace` when `projectPath` is set.
+- [x] **P2.1 / WS.1–WS.5** — persistent panels, editor tabs, inline diff gutter, terminal shortcut, zen mode.
+- [x] **P2.2 / ED.1–ED.6** — ghost-text autocomplete, `lsp_format`, gutter squiggles, large-file cap.
+- [x] **P2.3 / TERM.1–TERM.2** — real PTY + shared cwd/env.
+- [x] **P2.4 / XC.8 / HELP.1–HELP.3** — align `GlobalShortcuts` + `HelpPage` with `Sidebar` routes; document Workspace/Security/Logs/Hub/RunBoard/rewind/queue.
+
+## P3 / P4 — optional + tests
+- [x] **P3** — Hub UX polish, local inference docs, API cancel/SSE, secrets vault, neural semantic index.
+- [x] **P4 / TEST.1–TEST.5** — MCP probe mock, watcher/index integration, LSP fake JSON-RPC, verify harness test, workspace lifecycle Vitest.
+- [x] **P4 / DOC.1–DOC.2** — keep `docs/commands-and-events.md` + `docs/manual-test-script.md` current.
+
+## Known lifecycle bug
+- [x] `AppContext` workspace effect split to avoid re-running `agentSetWorkspace`/watcher/index on mode/model changes.
+

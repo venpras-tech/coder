@@ -1,0 +1,4 @@
+[2026-11-28 01:19:08.272] [INFO ] [BE] [log         ] file logging active
+[2026-11-28 01:19:08.275] [INFO ] [BE] [log         ] writing to C:\Users\durga\AppData\Roaming\dev.local.ai-editor\logs
+AI_EDITOR_SMOKE_TIMEOUT: webview never reported boot
+[1128/012108.513:ERROR:ui\gfx\win\window_impl.cc:172] Failed to unregister class Chrome_WidgetWin_0. Error = 1411
